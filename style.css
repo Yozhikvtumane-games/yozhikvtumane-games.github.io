@@ -1,0 +1,180 @@
+/* Yozhikvtumane developer site: the studio page and a folder per game, one dark candlelit theme. */
+
+@font-face {
+  font-family: "Fredoka";
+  src: url("fonts/Fredoka-600.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fredoka";
+  src: url("fonts/Fredoka-700.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #14111b;
+  --panel: #1e1927;
+  --line: #3a3046;
+  --text: #eee5d3;
+  --muted: #b6a993;
+  --gold: #e9b96e;
+  --gold-deep: #b9772f;
+  --link: #f2cd8e;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg) radial-gradient(ellipse 90% 60% at 50% -10%, #3a2a1c 0%, transparent 70%) no-repeat;
+  color: var(--text);
+  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a { color: var(--link); text-underline-offset: 3px; }
+a:hover { color: var(--gold); }
+
+h1, h2, h3, .brand, .button {
+  font-family: "Fredoka", system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+h1 { font-size: 2.4rem; line-height: 1.15; margin: 0.4em 0 0.2em; }
+h2 { font-size: 1.45rem; line-height: 1.25; margin: 2em 0 0.5em; color: var(--gold); }
+
+.wrap { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 18px;
+  padding-bottom: 18px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 1.1rem;
+}
+.brand img { border-radius: 8px; }
+
+nav { display: flex; gap: 18px; font-size: 0.95rem; }
+nav a { color: var(--muted); text-decoration: none; }
+nav a:hover, nav a[aria-current] { color: var(--gold); }
+
+.hero { text-align: center; padding: 24px 0 8px; }
+.hero .icon { border-radius: 22px; box-shadow: 0 8px 30px rgba(233, 185, 110, 0.25); }
+.lead { font-size: 1.2rem; color: var(--muted); margin: 0 0 24px; }
+
+.button {
+  display: inline-block;
+  padding: 12px 26px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--gold), var(--gold-deep));
+  color: #2a1a0c;
+  text-decoration: none;
+  font-size: 1.1rem;
+  box-shadow: 0 4px 18px rgba(233, 185, 110, 0.3);
+}
+.button:hover { color: #2a1a0c; filter: brightness(1.08); }
+
+.feature {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 32px 0 0;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+}
+
+.facts { display: flex; flex-wrap: wrap; gap: 10px; padding: 0; list-style: none; }
+.facts li {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 0.95rem;
+}
+
+/* The studio page: one card per game. */
+.game {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+}
+.game-head {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  color: var(--text);
+  text-decoration: none;
+}
+.game-head img { flex: none; border-radius: 20px; box-shadow: 0 6px 22px rgba(233, 185, 110, 0.2); }
+.game-title {
+  display: block;
+  font-family: "Fredoka", system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 1.45rem;
+  color: var(--gold);
+}
+.game-line { display: block; color: var(--muted); }
+.game-links { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 0; font-size: 0.95rem; }
+
+.shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 28px; }
+.shots img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
+
+/* Long text pages: the privacy policy and the licenses. */
+.doc h1 { font-size: 2rem; }
+.doc .meta { color: var(--muted); margin-top: 0; }
+.doc ul { padding-left: 1.3em; }
+.doc li { margin: 0.35em 0; }
+.doc strong { color: #fff4e0; }
+
+.summary {
+  padding: 16px 20px;
+  border-left: 3px solid var(--gold);
+  border-radius: 0 10px 10px 0;
+  background: var(--panel);
+}
+
+pre {
+  overflow-x: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font: 13px/1.5 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+}
+
+footer {
+  margin-top: 56px;
+  padding-top: 20px;
+  padding-bottom: 32px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+footer a { color: var(--muted); }
+
+@media (max-width: 480px) {
+  body { font-size: 16px; }
+  h1 { font-size: 2rem; }
+  nav { gap: 12px; }
+  .game-head img { width: 72px; height: 72px; }
+  .shots { gap: 8px; }
+}

@@ -1,0 +1,4 @@
+# Yozhikvtumane: sellers allowed to sell the ad space of all our apps (one AdMob account covers every game).
+# Replace this whole file with the line from AdMob: Apps > app-ads.txt > How to set up app-ads.txt.
+# It looks like the line below with your own publisher ID and without the leading "#".
+# google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0
