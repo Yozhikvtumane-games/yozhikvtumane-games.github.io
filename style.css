@@ -90,6 +90,18 @@ nav a:hover, nav a[aria-current] { color: var(--gold); }
   box-shadow: 0 4px 18px rgba(233, 185, 110, 0.3);
 }
 .button:hover { color: #2a1a0c; filter: brightness(1.08); }
+/* Before release: the same pill, outlined and not a link. */
+.soon {
+  display: inline-block;
+  padding: 11px 25px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: "Fredoka", system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 1.1rem;
+}
 
 .feature {
   display: block;
@@ -133,9 +145,12 @@ nav a:hover, nav a[aria-current] { color: var(--gold); }
 }
 .game-line { display: block; color: var(--muted); }
 .game-links { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 0; font-size: 0.95rem; }
+.game-soon { color: var(--muted); }
+.game + .game { margin-top: 16px; }
 
 .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 28px; }
 .shots img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
+.shots.wide { grid-template-columns: repeat(2, 1fr); }
 
 /* Long text pages: the privacy policy and the licenses. */
 .doc h1 { font-size: 2rem; }
@@ -177,4 +192,5 @@ footer a { color: var(--muted); }
   nav { gap: 12px; }
   .game-head img { width: 72px; height: 72px; }
   .shots { gap: 8px; }
+  .shots.wide { grid-template-columns: 1fr; }
 }
