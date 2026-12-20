@@ -1,0 +1,2 @@
+// made by tools/pack_scenes.py
+window.SCENES = [{"id": "market", "name": "Market"}, {"id": "reef", "name": "Reef"}, {"id": "sweets", "name": "Sweet shop"}, {"id": "street", "name": "Street"}, {"id": "toys", "name": "Toy box"}, {"id": "flowers", "name": "Flower bed"}, {"id": "space", "name": "Space"}, {"id": "workshop", "name": "Workshop"}, {"id": "sushi", "name": "Sushi"}, {"id": "winter", "name": "Winter"}, {"id": "autumn", "name": "Autumn"}, {"id": "gadgets", "name": "Gadgets"}];

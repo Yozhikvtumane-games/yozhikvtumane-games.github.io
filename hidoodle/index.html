@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Hidoodle</title>
+<meta name="robots" content="noindex">
+<meta property="og:title" content="Someone is hiding from you">
+<meta property="og:description" content="Find the critter in 45 seconds. Then hide one back.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://yozhikvtumane-games.github.io/hidoodle/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="claude:search" content="Hidoodle, a hide-and-seek painting game for phone and computer. Find clay critters painted into busy plasticine pictures, then paint your own so that it melts into the picture and survives a hunt by seekers with magnifying glasses, or send it to a friend. Twelve clay scenes, six critters, a daily hunt.">
+<link rel="icon" href="art/icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <button id="home" class="icon" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <h1 id="title">Hidoodle</h1>
+    <div id="clock" role="timer"></div>
+    <button id="mute" class="icon" aria-label="Sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500z"/><path class="on" d="M15.500 9a4.500 4.500 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="off" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
+  </header>
+  <main id="stage"><canvas id="c" aria-label="Game picture"></canvas></main>
+  <footer><p id="say" aria-live="polite">Rolling out the clay</p><div id="tools"></div></footer>
+  <div id="card" hidden></div>
+</div>
+<script src="scenes.js"></script>
+<script src="critters.js"></script>
+<script src="sounds.js"></script>
+<script src="lib/qrcode.js"></script>
+<script src="code.js"></script>
+<script src="platform.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

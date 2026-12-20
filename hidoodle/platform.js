@@ -1,0 +1,85 @@
+'use strict';
+// Everything that depends on where the game runs: saves, invite links, sound. The game itself never asks "which site".
+window.Platform = (() => {
+  const onCG = /(^|\.)crazygames\.com$/.test(location.hostname) || (location.hostname === 'localhost' && /[?&]cg\b/.test(location.search));
+  let sdk = null;
+  const withLimit = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
+  const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
+
+  const init = async () => {
+    if (!onCG) return;
+    try {
+      await withLimit(script('https://sdk.crazygames.com/crazygames-sdk-v3.js'), 6000);
+      await withLimit(window.CrazyGames.SDK.init(), 6000);
+      sdk = window.CrazyGames.SDK;
+      mutedBySite = !!sdk.game.settings?.muteAudio;
+      sdk.game.addSettingsChangeListener?.(s => { mutedBySite = !!s.muteAudio; applyVolume(); });
+    } catch (e) { sdk = null; console.warn('CrazyGames SDK is not available, playing without it'); }
+  };
+  const quiet = fn => { try { return fn(); } catch { return undefined; } };
+
+  // ---------- saves ----------
+  const KEY = 'hd1.';
+  const get = (k, d) => quiet(() => { const v = (sdk ? sdk.data : localStorage).getItem(KEY + k); return v == null ? d : JSON.parse(v); }) ?? d;
+  const set = (k, v) => { quiet(() => (sdk ? sdk.data : localStorage).setItem(KEY + k, JSON.stringify(v))); };
+
+  // ---------- links ----------
+  const claudePage = () => !!window.claude || /claude/.test(location.hostname);
+  const canLink = () => !!sdk || (/^https?:$/.test(location.protocol) && !claudePage() && !onCG);      // claude.ai does not hand a long #code to the page (tried 2026-12-20)
+  const link = code => sdk ? quiet(() => sdk.game.inviteLink({ h: code })) : location.href.split('#')[0] + '#' + code;
+  const canShare = () => !!navigator.share && !claudePage();
+  const canLeave = () => !onCG;                                          // links to messengers: not on the portal
+  const invited = () => (sdk && quiet(() => sdk.game.getInviteParam('h'))) || (window.HideCode.find(location.hash) ? location.hash : null);
+  let inRoom = false;                                                    // on CrazyGames friends from the site can join a hide straight from their friends list
+  const room = code => { if (!sdk || (!code && !inRoom)) return; inRoom = !!code; quiet(() => Promise.resolve(code ? sdk.game.updateRoom({ roomId: code.slice(-24), isJoinable: true, inviteParams: { h: code } }) : sdk.game.leftRoom()).catch(() => { })); };
+  const onInvite = fn => {
+    addEventListener('hashchange', () => { if (window.HideCode.find(location.hash)) fn(location.hash); });
+    if (sdk) quiet(() => sdk.game.addJoinRoomListener(p => p?.h && fn(p.h)));
+  };
+
+  // ---------- site events ----------
+  let playing = false;
+  const play = on => { if (on === playing) return; playing = on; if (sdk) quiet(() => on ? sdk.game.gameplayStart() : sdk.game.gameplayStop()); };
+  const happy = () => { if (sdk) quiet(() => sdk.game.happytime()); };
+
+  // ---------- sound ----------
+  let ctx = null, out = null, musicOut = null, mutedBySite = false, musicTimer = 0, tunes = [];
+  const buf = {}, lastPick = {}, want = { sound: true, music: true };
+  const load = async name => { const r = await fetch(`sfx/${name}.mp3`); return ctx.decodeAudioData(await r.arrayBuffer()); };
+  const applyVolume = () => {
+    if (!ctx) return;
+    out.gain.setTargetAtTime(want.sound && !mutedBySite ? 1 : 0, ctx.currentTime, .02);
+    musicOut.gain.setTargetAtTime(want.music && !mutedBySite ? .8 : 0, ctx.currentTime, .2);
+  };
+  const unlock = () => {                       // browsers allow sound only after the first touch
+    if (ctx) { if (ctx.state === 'suspended' && !document.hidden) ctx.resume(); return; }
+    const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+    ctx = new A(); out = ctx.createGain(); musicOut = ctx.createGain(); musicOut.gain.value = 0;
+    out.connect(ctx.destination); musicOut.connect(ctx.destination); applyVolume();
+    (async () => {
+      for (const names of Object.values(window.SOUNDS)) for (const n of names) if (!n.startsWith('music')) quiet(() => load(n).then(b => { buf[n] = b; }, () => { }));
+      for (const n of window.SOUNDS.music_hunt) try { tunes.push(await load(n)); if (tunes.length === 1) playTune(0); } catch { }
+    })();
+  };
+  const playTune = i => {                      // tunes take turns; the end of one fades into the start of the next
+    const musicBuf = tunes[i % tunes.length];
+    const FADE = 1.6, s = ctx.createBufferSource(), g = ctx.createGain(), t = ctx.currentTime + .05, len = musicBuf.duration;
+    s.buffer = musicBuf; s.connect(g); g.connect(musicOut);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + FADE); g.gain.setValueAtTime(1, t + len - FADE); g.gain.linearRampToValueAtTime(0, t + len);
+    s.start(t); s.stop(t + len); s.onended = () => { s.disconnect(); g.disconnect(); };
+    const wait = () => { if (ctx.currentTime >= t + len - FADE - .1) playTune(i + 1); else musicTimer = setTimeout(wait, 250); };
+    clearTimeout(musicTimer); wait();
+  };
+  const sfx = (name, vol = 1) => {
+    if (!ctx || !want.sound || mutedBySite) return;
+    const all = (window.SOUNDS[name] || []).filter(n => buf[n]); if (!all.length) return;
+    const rest = all.length > 1 ? all.filter(n => n !== lastPick[name]) : all, n = rest[Math.random() * rest.length | 0]; lastPick[name] = n;
+    const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf[n]; s.playbackRate.value = .95 + Math.random() * .1; g.gain.value = vol;
+    s.connect(g); g.connect(out); s.start();
+  };
+  document.addEventListener('visibilitychange', () => { if (ctx) document.hidden ? ctx.suspend() : ctx.resume(); });
+  const sound = (kind, on) => { want[kind] = on; set(kind, on); applyVolume(); };
+  const loadSound = () => { want.sound = get('sound', true); want.music = get('music', true); };
+
+  return { init, get, set, canLink, link, canShare, canLeave, room, invited, onInvite, play, happy, sfx, unlock, sound, loadSound, want, get state() { return { onCG, sdk: !!sdk, audio: ctx?.state, loaded: Object.keys(buf).length, music: tunes.length }; } };
+})();
