@@ -217,7 +217,7 @@ const frame = now => {
 let peeking = false;
 const step = dt => {
   G.t += dt;
-  if (G.mode === 'hunt') return huntStep(dt);
+  if (G.mode === 'hunt') return G.lesson ? lessonStep(dt) : huntStep(dt);
   const left = G.limit - G.t; $('clock').textContent = Math.max(0, Math.ceil(left)); $('clock').classList.toggle('low', left < 8);
   const some = G.hides.some(h => !h.found && h.face && !h.face.blink && G.every); if (some && !peeking) P.sfx('peek', .8); peeking = some;
   for (const h of G.hides) {
@@ -359,18 +359,47 @@ const finishPaint = () => { G.peek = false; G.mode = 'done'; G.token++; setAim()
 const hidden = () => {
   const s = G.score = hiddenScore(G.h), d = G.duel;
   card(`${s}% hidden`, s > 80 ? 'Nasty. Who has to find this?' : s > 60 ? 'Sneaky. Who gets to look?' : 'Bold choice. Who gets to look?', false,
-    d || G.friendly ? btn(d ? 'Send it back' : 'Send to a friend', send, 'go') : btn('Face the seekers', hunt, 'go'),
-    row(d || G.friendly ? btn('Face the seekers', hunt) : btn('Send to a friend', send), !d && btn('Pass it over', cover)), btn('Touch it up', startPaint));
+    d || G.friendly ? btn(d ? 'Send it back' : 'Send to a friend', send, 'go') : btn('Face the seekers', face, 'go'),
+    row(d || G.friendly ? btn('Face the seekers', face) : btn('Send to a friend', send), !d && btn('Pass it over', cover)), btn('Touch it up', startPaint));
 };
 
 // ---------- the hunt: bots with magnifying glasses look for the player's critter ----------
 let breath;
 const hunt = () => {
   closeCard(); G.token++;
-  Object.assign(G, { mode: 'hunt', t: 0, running: true, seekers: [], told: false, busted: null, peekAt: 2.5, looked: Array.from({ length: 48 }, () => -10 - Math.random() * 10), hold: false, air: 1, gasp: 0, face: {}, score: hiddenScore(G.h) });
+  Object.assign(G, { mode: 'hunt', t: 0, running: true, seekers: [], told: false, busted: null, lesson: null, peekAt: 2.5, looked: Array.from({ length: 48 }, () => -10 - Math.random() * 10), hold: false, air: 1, gasp: 0, face: {}, score: hiddenScore(G.h) });
   setAim(); P.play(true); $('clock').classList.remove('low'); say('Open eyes inside a glass: caught. Hold anywhere to keep them shut.');
   breath = newMeter(); tools(row(breath)); setMeter(breath, 1, 'Breath');
 };
+// The first hunt starts with a lesson: the same seeker, ring and breath, but nobody can be caught and the player has to do each thing once.
+const HOLD = matchMedia('(pointer:coarse)').matches ? 'Press and hold anywhere' : 'Hold the mouse button or Space';
+const face = () => P.get('taught', false) ? hunt() : lesson(hunt);
+const lesson = after => {
+  hunt(); const s = newSeeker(); Object.assign(G, { seekers: [s], told: true, lesson: { n: 0, t: 0, after } }); $('clock').textContent = '';
+  Object.assign(s, { mode: 'lesson', x: G.h.x > W / 2 ? -160 : W + 160, y: G.h.y });
+  say('Here comes a seeker. The ring shows how sure it is.'); tools(row(breath), row(btn('Skip the lesson', () => { P.set('taught', true); after(); })));
+};
+const lessonStep = dt => {
+  const L = G.lesson, s = G.seekers[0], h = G.h, held = G.hold, side = h.x > W / 2 ? -1 : 1, go = (n, text) => { L.n = n; L.t = 0; if (text) say(text); };
+  const fly = (x, y, v) => { const dx = x - s.x, dy = y - s.y, d = Math.hypot(dx, dy), k = d < 1 ? 0 : Math.min(v, d * 4) * dt / d; s.x += dx * k; s.y += dy * k; s.tilt += (clamp(dx / 900, -.12, .12) - s.tilt) * Math.min(1, dt * 10); return d; };
+  L.t += dt; G.face = { blink: 1, grow: held ? .97 : 1 };
+  G.air = held ? Math.max(.12, G.air - dt / HUNT.breath) : Math.min(1, G.air + dt / 1.6); setMeter(breath, G.air, held ? 'Holding' : 'Breath'); breath.classList.toggle('low', G.air < .3);
+  const near = () => fly(h.x + Math.cos(G.t * 2) * 16, h.y + Math.sin(G.t * 2.6) * 16, 420) < 60;
+  if (L.n === 0) { if (near()) s.sus = Math.min(.7, s.sus + dt * .3); if (s.sus >= .7) go(1, `${HOLD}. It holds its breath and the ring shrinks.`); }
+  else if (L.n === 1) { near(); s.sus = clamp(s.sus + dt * (held ? -.34 : .2), 0, .7); if (!s.sus) { P.sfx('win', .5); go(2, 'It saw nothing. Let go and breathe: out of breath, it gasps out loud.'); } }
+  else if (L.n === 2) { fly(h.x + side * 330, h.y, 260); if (held) L.t = 0; if (L.t > 3) go(3, 'One more thing. It peeks every few seconds, and it squints first.'); }
+  else if (L.n === 3) { if (L.t > 1.6 && near() && L.t > 3) { P.sfx('peek'); go(4, 'It squints. Hold now, or they see its eyes!'); } }
+  else if (L.n === 4) {                         // a long squint, then the eyes open
+    near(); G.face = held ? { blink: 1, grow: .97 } : { blink: .7, wig: calm ? 0 : Math.sin(G.t * 40) * .03 }; L.ok = held ? (L.ok || 0) + dt : 0;
+    if (L.ok > .9) { P.sfx('win', .6); return lessonOver(); }
+    if (!held && L.t > 2.6) { P.sfx('gasp'); go(5, 'Open eyes inside a glass: caught. Not this time. Try again.'); }
+  } else { near(); s.sus = 1; G.face = { wide: true, look: 0 }; if (L.t > 2.4) { s.sus = 0; go(2); L.t = 2.4; } }
+};
+const lessonOver = () => {
+  const after = G.lesson.after; P.set('taught', true); G.running = false; G.token++; G.hold = false; say(''); tools(row());
+  card('You know the trick', 'Better paint fills the ring slower. Last 45 seconds for three stars.', false, btn(after === hunt ? 'Start the hunt' : 'Hide your own', after, 'go'), btn('Show me again', () => lesson(after)));
+};
+const teach = async () => { closeCard(); const sc = await wait(need(G.h ? G.h.scene : 0)); if (!sc) return; const h = botHide(sc, .8, 44, { kinds: known() }); Object.assign(G, { h, hides: [h], duel: null }); setAim(true); lesson(startHide); };
 // roam: sweep the picture, always to the place nobody has looked at for longest. come: walk up to something suspicious.
 // feel: grope around it, slower and closer, until sure or bored. A seeker remembers the place, checks it again later and calls others.
 const CELL = 150, between = ([a, b]) => a + Math.random() * (b - a);
@@ -479,8 +508,9 @@ const menu = () => {
   const d = P.get('daily', null), done = d && d.day === today(), item = (label, small, fn, cls) => { const b = btn(label, fn, cls); b.append(el('small', '', small)); return b; }, m = el('div', 'menu');
   m.append(item('Play', `Picture ${G.level}`, () => { G.attempt = 0; solo(); }, 'go'), item('Daily hunt', done ? sec(d.times.reduce((a, b) => a + b, 0)) : 'New today', daily), item('Hide', 'Face the seekers', () => { G.duel = null; startHide(); }),
     item('Duel', 'With a friend', () => { G.duel = null; G.friendly = true; startHide(); }), item('Critters', `${known()} of ${ZOO.length}`, zoo));
+  const help = btn('How to hide', teach);
   const t = (kind, name) => btn(`${name} ${P.want[kind] ? 'on' : 'off'}`, () => { P.sound(kind, !P.want[kind]); muteIcon(); menu(); });
-  card('Hidoodle', `${P.get('stars', 0)} stars`, true, m, row(t('sound', 'Sound'), t('music', 'Music')), !P.canLink() && btn('I have a code', askCode));
+  card('Hidoodle', `${P.get('stars', 0)} stars`, true, m, row(t('sound', 'Sound'), t('music', 'Music'), help), !P.canLink() && btn('I have a code', askCode));
   const gang = el('figure'); for (let i = 0; i < known(); i++) gang.append(portrait(i)); $('card').prepend(gang);
 };
 const zoo = () => {
@@ -544,5 +574,5 @@ new ResizeObserver(fit).observe($('stage'));
   const sc = await wait(need((G.level - 1) % SCENES.length)); if (sc) { G.h = newHide(sc); G.hides = []; G.mode = 'cover'; setAim(true); } menu();
 })();
 
-window.hidoodle = { G, P, need, botHide, bots, hiddenScore, encode, decode, receive, seek, solo, next, menu, hunt, step, daily, send, startPaint, nerves, typeOf, skillOf, sizeOf, newHide, toWorld, sample, drawCritter, drawSeeker, fill, W, H, HUNT };   // for tests
+window.hidoodle = { G, P, need, botHide, bots, hiddenScore, encode, decode, receive, seek, solo, next, menu, hunt, face, lesson, step, daily, send, startPaint, nerves, typeOf, skillOf, sizeOf, newHide, toWorld, sample, drawCritter, drawSeeker, fill, W, H, HUNT };   // for tests
 }

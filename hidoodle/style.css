@@ -16,7 +16,7 @@ h1{font-size:25px;line-height:1;margin:0;flex:1}
 @keyframes bub{0%{opacity:0;margin-top:14px}15%,70%{opacity:1;margin-top:0}100%{opacity:0;margin-top:-12px}}
 #loupe{position:absolute;width:72px;height:72px;margin:-96px 0 0 -36px;border-radius:50%;border:5px solid var(--cream);box-shadow:0 3px 10px #2b165066;pointer-events:none}
 footer{grid-area:foot;padding:10px 14px max(12px,env(safe-area-inset-bottom));min-height:132px;display:flex;flex-direction:column;gap:10px;justify-content:center}
-#say{margin:0;text-align:center;font-size:17px;min-height:23px;text-wrap:balance}
+#say{margin:0;text-align:center;font-size:17px;min-height:46px;display:grid;place-content:center;text-wrap:balance}
 #tools{display:flex;flex-direction:column;gap:8px}
 .row{display:flex;gap:8px;justify-content:center;align-items:center}
 .row:empty{display:none}
@@ -75,7 +75,7 @@ a.button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 /* wide screens: picture on the left, everything else beside it, and cards never cover the picture */
 @media(min-aspect-ratio:1/1){
   #app{max-width:calc(75vh + 400px);grid:"stage head" auto "stage foot" minmax(0,1fr) / minmax(0,1fr) clamp(290px,38vw,380px);padding:8px}
-  header{padding:8px 4px 8px 14px}footer{padding:10px 4px 12px 14px;justify-content:center;gap:16px}#say{font-size:20px}
+  header{padding:8px 4px 8px 14px}footer{padding:10px 4px 12px 14px;justify-content:center;gap:16px}#say{font-size:20px;min-height:54px}
   #card:not(.full){left:auto;right:8px;width:calc(clamp(290px,38vw,380px) - 8px);top:60px;bottom:8px;padding:0;align-items:center}
   #card:not(.full)>div{padding:18px 16px}
   .strip{flex-wrap:wrap;justify-content:center;overflow:visible}
@@ -85,7 +85,7 @@ a.button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
 @media(min-aspect-ratio:1/1) and (max-height:500px){.zoo{grid-template-columns:repeat(6,minmax(0,1fr))}.zoo div{font-size:12px}#card figure canvas{flex-basis:84px}.menu{gap:6px}.menu>:first-child{min-height:52px}#card>div{padding-block:12px}}
 @media(min-aspect-ratio:1/1) and (min-height:850px){
   #app{max-width:calc(75vh + 520px);grid-template-columns:minmax(0,1fr) 500px}
-  button{font-size:23px;min-height:64px;border-radius:20px}h1{font-size:36px}#clock{font-size:40px;min-width:64px}#say{font-size:26px}.icon{width:58px;min-height:58px;padding:11px}
+  button{font-size:23px;min-height:64px;border-radius:20px}h1{font-size:36px}#clock{font-size:40px;min-width:64px}#say{font-size:26px;min-height:72px}.icon{width:58px;min-height:58px;padding:11px}
   .dot{flex-basis:64px!important}#swatch{flex-basis:64px;height:64px}.meter{height:64px}.meter span{font-size:21px}.thumb{flex-basis:70px;height:65px}
   #card:not(.full){width:492px;top:80px}#card:not(.full)>div{padding:28px 26px;gap:16px}#card.full>div,#card figure{max-width:660px}#card h2{font-size:44px}#card p,.zoo div{font-size:21px}.menu small{font-size:17px}.menu>:first-child{font-size:30px;min-height:88px}#card figure canvas{flex-basis:140px}.stars svg{width:54px}.bar{height:36px;font-size:18px}.zoo canvas{max-width:150px}
 }
