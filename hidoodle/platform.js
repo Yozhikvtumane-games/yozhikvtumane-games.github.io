@@ -27,8 +27,11 @@ window.Platform = (() => {
   const bests = (a, b) => { const o = { ...a }; for (const k in b) o[k] = more(o[k], b[k]); return o; };
   const dayNo = d => Date.parse(d?.day) / 864e5;
   const daily = (a, b) => {
-    if (!(dayNo(b) > 0) || !Array.isArray(b.times) || dayNo(a) >= dayNo(b)) return a;
-    const days = dayNo(b) - dayNo(a), n = num(b.streak); return days <= n ? { ...b, streak: num(a.streak) + days } : b;      // the run of days started before the visit without the SDK
+    if (!(dayNo(b) > 0) || !Array.isArray(b.times) || dayNo(a) > dayNo(b)) return a;
+    const len = d => Array.isArray(d.times) ? d.times.length : 0;
+    if (dayNo(a) === dayNo(b)) return len(b) > len(a) ? { ...b, streak: more(a.streak, b.streak) } : a;                    // saved after each picture: the longer one wins
+    const days = dayNo(b) - dayNo(a), n = num(b.streak), whole = a && len(a) > 2;      // an unfinished day counts only if the run of the other save covers that day too
+    return (whole ? days <= n : days < n) ? { ...b, streak: num(a.streak) + days } : b;      // the run of days started before the visit without the SDK
   };
   const MERGE = { level: more, stars: more, taught: either, hidden: either, hunt: bests, daily, kind: first, sound: first, music: first };
   const bringBack = () => {

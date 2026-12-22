@@ -3,7 +3,7 @@
 // A 28x28 picture of the paint (body cells only) in up to 16 colours, packed by an adaptive binary range coder.
 // Nothing here may depend on the decoded JPEG of the scene: browsers differ by a shade, and the reader would lose its place.
 window.HideCode = (() => {
-  const GRID = 28, TAG = 'HD4', LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  const GRID = 28, LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
   const bitModel = () => ({ p: 32768, n: 0 });
   const learn = (m, bit) => { m.n = Math.min(m.n + 1, 24); m.p += Math.trunc(((bit ? 65536 : 0) - m.p) / (m.n + 1.6)); m.p = Math.min(65000, Math.max(536, m.p)); };
   const split = (lo, hi, p) => lo + Math.floor((hi - lo) * p / 65536);
@@ -32,26 +32,28 @@ window.HideCode = (() => {
     const d = ids.map(k => Math.min(...near.map((n, j) => Math.round(far(pal[k], pal[n])) + (n === k ? j : 3))));
     return { ids: ids.sort((a, b) => d[a] - d[b] || a - b), ctx: l === u ? 0 : 1 };
   };
+  // HD4: a plain hide (its old duel part, seconds and round, is still read). HD5: a hide with the duel of 2026-12-22: [last, prev, me, them, rematch].
+  const DUEL = { 4: [9, 11, 11, 5], 5: [9, 9, 6, 6, 1] };
   const models = () => [0, 1, 2].map(() => Array.from({ length: 16 }, bitModel));
   const sum = h => [h.scene, h.kind, h.x, h.y, h.rot, ...h.duel || [], h.pal.length, ...h.pal.flat(), ...h.cells].reduce((a, v) => (a * 31 + v + 7) % 4093, 1);
 
-  // h: { scene, kind, x, y 0..255, rot 0..127, duel: null or [last, me, them, round], pal: [[r,g,b] 0..31], cells: [palette index] }, list: grid cells of the body
+  // h: { scene, kind, x, y 0..255, rot 0..127, duel: null or [last, prev, me, them, rematch], pal: [[r,g,b] 0..31], cells: [palette index] }, list: grid cells of the body
   const pack = (h, list) => {
     const w = writer(); w.bits(h.scene, 6); w.bits(h.kind, 4); w.bits(h.x, 8); w.bits(h.y, 8); w.bits(h.rot, 7); w.bits(h.duel ? 1 : 0, 1);
-    if (h.duel) [9, 11, 11, 5].forEach((n, i) => w.bits(h.duel[i], n));
+    if (h.duel) DUEL[5].forEach((n, i) => w.bits(h.duel[i], n));
     w.bits(sum(h), 12); w.bits(h.pal.length - 1, 4); for (const c of h.pal) for (const v of c) w.bits(v, 5);
     const pal = h.pal.map(wide), at = [], m = models();
     list.forEach((i, k) => { const { ids, ctx } = order(pal, at, i), n = ids.indexOf(h.cells[k]); for (let j = 0; j < ids.length - 1; j++) { w.bit(j === n ? 1 : 0, m[ctx][j]); if (j === n) break; } at[i] = h.cells[k]; });
     let big = 1n; for (const b of w.end()) big = big << 8n | BigInt(b);
-    let s = ''; while (big) { s = LETTERS[Number(big % 62n)] + s; big /= 62n; } return TAG + s;
+    let s = ''; while (big) { s = LETTERS[Number(big % 62n)] + s; big /= 62n; } return (h.duel ? 'HD5' : 'HD4') + s;
   };
-  const find = text => { const m = /HD4([0-9A-Za-z]{10,700})/.exec(String(text)); return m && m[1]; };
+  const find = text => { const m = /HD([45])([0-9A-Za-z]{10,700})/.exec(String(text)); return m && { version: +m[1], letters: m[2] }; };
   const unpack = (text, lists) => {
-    const s = find(text); if (!s) throw new Error('no code');
+    const found = find(text); if (!found) throw new Error('no code'); const s = found.letters;
     let big = 0n; for (const c of s) big = big * 62n + BigInt(LETTERS.indexOf(c));
     const bytes = []; while (big > 1n) { bytes.unshift(Number(big & 255n)); big >>= 8n; }
-    const r = reader(bytes), h = { scene: r.bits(6), kind: r.bits(4), x: r.bits(8), y: r.bits(8), rot: r.bits(7), duel: null };
-    if (r.bits(1)) h.duel = [9, 11, 11, 5].map(n => r.bits(n));
+    const r = reader(bytes), h = { version: found.version, scene: r.bits(6), kind: r.bits(4), x: r.bits(8), y: r.bits(8), rot: r.bits(7), duel: null };
+    if (r.bits(1)) h.duel = DUEL[found.version].map(n => r.bits(n));
     const check = r.bits(12), n = r.bits(4) + 1; h.pal = Array.from({ length: n }, () => [r.bits(5), r.bits(5), r.bits(5)]); h.cells = [];
     const list = lists[h.kind]; if (!list) throw new Error('damaged');
     const pal = h.pal.map(wide), at = [], m = models();

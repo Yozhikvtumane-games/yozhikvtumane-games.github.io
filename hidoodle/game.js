@@ -5,7 +5,7 @@ const W = 900, H = 1200;                        // scene units
 const B = 168, PX = 336, GRID = 56;             // critter box in scene units, paint texture in pixels, cells of the packed body mask
 const LIMIT = { normal: 30, dark: 40, trio: 45, runner: 35, friend: 45 };
 const STARS = { normal: [7, 16], dark: [12, 24], trio: [16, 28], runner: [10, 20] };   // seconds for 3 and 2 stars
-const WRONG_TAP_COST = 2, DUEL_GOAL = 100, BRUSH = [9, 18, 34];
+const WRONG_TAP_COST = 2, BRUSH = [9, 18, 34];
 const HUNT = {
   time: 60, stars: [12, 25, 45], seekersAt: [0, 10, 22, 36], lens: 92, speed: 230, breath: 3.2, refill: 4.5, gasp: 1.2,
   // The rule the player sees: open eyes inside a glass = caught. Shut eyes: the ring around the glass fills, faster on bad paint. Full = caught.
@@ -15,6 +15,7 @@ const HUNT = {
 };
 const skillOf = level => Math.min(.92, .02 + (level - 1) * .09);
 const sizeOf = level => level <= 14 ? 1 : Math.max(.72, 1 - (level - 14) * .02);
+const SMART = { from: 6, places: 6 };             // from this picture bots try several places and keep the best one
 const typeOf = level => level < 5 ? 'normal' : level % 6 === 5 ? 'dark' : level >= 8 && level % 6 === 2 ? 'trio' : level >= 10 && level % 6 === 4 ? 'runner' : 'normal';
 
 const P = window.Platform, ZOO = window.CRITTERS, SCENES = window.SCENES;
@@ -90,9 +91,10 @@ const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Mat
 const botHide = (sc, skill, seed, o = {}) => {
   const r = rng(seed), h = newHide(sc);
   let tries = 0; do { h.x = 100 + r() * (W - 200); h.y = 110 + r() * (H - 220); } while (++tries < 30 && (o.away || []).some(q => Math.hypot(q.x - h.x, q.y - h.y) < 260));
-  h.kind = r() * Math.min(ZOO.length, o.kinds || ZOO.length) | 0; h.rot = (r() - .5) * 1.1; h.size = o.size || 1;
-  if (o.first) { h.x = 450; h.y = 560; h.kind = 0; h.rot = 0; }
-  const noise = 34 * (1 - skill) + 1, jitter = 26 * (1 - skill), steps = 8 + skill * skill * 900 | 0, off = c => c.map(v => clamp(v + (r() - .5) * 2 * noise, 0, 255));
+  h.kind = r() * Math.min(ZOO.length, o.kinds || ZOO.length) | 0; h.rot = upright() + (r() - .5) * 1.1; h.size = o.size || 1;
+  if (o.first) { h.x = 450; h.y = 560; h.kind = 0; h.rot = upright(); }
+  const noise = 34 * (1 - skill) + 1, jitter = 26 * (1 - skill), steps = (8 + skill * skill * 900) * (o.rough || 1) | 0, miss = () => (r() - .5) * 2 * noise, drift = o.smart && [miss(), miss(), miss()];
+  const off = c => c.map((v, i) => clamp(v + (drift ? drift[i] : miss()), 0, 255));      // a smart bot mixes one slightly wrong colour, not a new one for every dab
   fill(h, o.first ? [246, 176, 198] : off(sample(sc, h.x, h.y, 14)));
   if (!o.first) for (let i = 0; i < steps; i++) {
     const l = [(r() - .5) * B, (r() - .5) * B], size = (44 - 34 * skill) * (1.25 - .75 * i / steps), w = toWorld(h, l[0] + (r() - .5) * jitter, l[1] + (r() - .5) * jitter);
@@ -101,18 +103,27 @@ const botHide = (sc, skill, seed, o = {}) => {
   return h;
 };
 
+// Places are compared with a rough coat of paint (a quarter of the dabs), only the best one is painted in full: three critters in half a second on a slow machine
+const smartHide = (sc, skill, seed, o) => {
+  let best = seed, top = -1;
+  for (let i = 0; i < SMART.places; i++) { const s = hiddenScore(botHide(sc, skill, seed + i * 7, { ...o, smart: true, rough: .25 })); if (s > top) { top = s; best = seed + i * 7; } }
+  return botHide(sc, skill, best, { ...o, smart: true });
+};
+
 // ---------- share code: the whole hide and the duel score travel inside the text, no server ----------
 const CODE = window.HideCode, CG = CODE.GRID, CS = PX / CG;
 const encode = h => {
   const d = h.g.getImageData(0, 0, PX, PX).data, z = ZOO[h.kind];
   const cells = z.coarse.map(i => { const x = i % CG * CS, y = (i / CG | 0) * CS, c = [0, 0, 0, 0]; for (let j = 0; j < CS; j++) for (let k = 0; k < CS; k++) { const o = (y + j) * PX + x + k, f = z.alpha[o] + .01; c[0] += d[o * 4] * f; c[1] += d[o * 4 + 1] * f; c[2] += d[o * 4 + 2] * f; c[3] += f; } return c.slice(0, 3).map(v => v / c[3]); });
-  const q = G.duel, t = (v, max) => clamp(Math.round(v * 10), 0, max);
-  return CODE.pack({ scene: h.scene, kind: h.kind, x: Math.round(h.x / W * 255), y: Math.round(h.y / H * 255), rot: Math.round(h.rot / (2 * Math.PI) * 128) & 127, duel: q && [t(q.last, 511), t(q.me, 2047), t(q.them, 2047), Math.min(31, q.round + 1)], ...CODE.palette(cells) }, z.coarse);
+  const q = G.duel?.send && G.duel, t = v => clamp(Math.round(v * 10), 0, 511);
+  return CODE.pack({ scene: h.scene, kind: h.kind, x: Math.round(h.x / W * 255), y: Math.round(h.y / H * 255), rot: Math.round(h.rot / (2 * Math.PI) * 128) & 127, duel: q ? [t(q.last), t(q.prev), Math.min(63, q.me), Math.min(63, q.them), q.send === 'rematch' ? 1 : 0] : null, ...CODE.palette(cells) }, z.coarse);
 };
 const decode = async text => {
   const u = CODE.unpack(text, ZOO.map(z => z.coarse)); if (!SCENES[u.scene]) throw new Error('damaged');
-  const h = newHide(await need(u.scene), u.x / 255 * W, u.y / 255 * H), q = u.duel || [0, 0, 0, 1];
-  h.kind = u.kind; h.rot = u.rot / 128 * 2 * Math.PI; h.duel = { last: q[0] / 10, them: q[1] / 10, me: q[2] / 10, round: q[3] };   // their "me" is our "them"
+  const h = newHide(await need(u.scene), u.x / 255 * W, u.y / 255 * H), q = u.duel;
+  h.kind = u.kind; h.rot = u.rot / 128 * 2 * Math.PI; // got: what this link is. first: a plain hide. answer: they looked for mine and hid one back. rematch: the duel before is over, a new one starts.
+  // last: how long my critter lasted, prev: how long theirs did. Their "me" is our "them". An old duel counted seconds: it goes on as an answer, from 0:0.
+  h.duel = !q || u.version === 4 && q[3] < 2 ? { got: 'first', me: 0, them: 0 } : u.version === 4 ? { got: 'answer', last: q[0] / 10, me: 0, them: 0 } : { got: q[4] ? 'rematch' : 'answer', last: q[0] / 10, prev: q[1] / 10, me: q[3], them: q[2] };
   const at = new Array(CG * CG).fill(null), pal = u.pal.map(CODE.wide); ZOO[h.kind].coarse.forEach((c, i) => { at[c] = u.cells[i]; });
   for (let pass = 0; pass < 2; pass++) { const was = [...at]; was.forEach((c, i) => { if (c != null) return; const x = i % CG; at[i] = (x ? was[i - 1] : null) ?? (x < CG - 1 ? was[i + 1] : null) ?? was[i - CG] ?? was[i + CG] ?? null; }); }   // no seams at the edge
   // every pixel takes the colour that weighs most around it: round clean edges like brush strokes, not a blur
@@ -136,7 +147,7 @@ const body = h => {
   q.clearRect(0, 0, k.width, k.height); q.shadowColor = 'rgba(20,6,40,.5)'; q.shadowBlur = 13; q.shadowOffsetY = 6; q.drawImage(t, EDGE, EDGE);
   h.dirty = false; return k;
 };
-const place = (g, h, o) => { g.translate(h.x, h.y - (o.hop || 0)); g.rotate(h.rot + (o.wig || 0)); const s = h.size * (o.grow || 1); g.scale(s, s); };
+const place = (g, h, o) => { const [ux, uy] = fromScreen(0, -(o.hop || 0)); g.translate(h.x + ux, h.y + uy); g.rotate(h.rot + (o.wig || 0)); const s = h.size * (o.grow || 1); g.scale(s, s); };
 const drawEyes = (g, h, o = {}) => {
   const open = 1 - (o.blink || 0);
   for (const [ex, ey] of ZOO[h.kind].eyes) {
@@ -147,7 +158,7 @@ const drawEyes = (g, h, o = {}) => {
   if (o.smile) { const w = 34 * o.smile, e = ZOO[h.kind].eyes, mx = (e[0][0] + e[1][0]) / 2; g.drawImage(art.mouth, mx - w / 2, ZOO[h.kind].mouth - w * .2, w, w * .64); }
 };
 const drawCritter = (g, h, o = {}) => {
-  g.save(); place(g, h, o); if (o.peek) g.globalAlpha = .16;
+  g.save(); place(g, h, o); if (o.peek) g.globalAlpha = .3;
   const e = EDGE / PX * B; g.drawImage(body(h), -B / 2 - e, -B / 2 - e, B + 2 * e, B + 2 * e);
   drawEyes(g, h, o); g.restore();
 };
@@ -158,17 +169,17 @@ const ZOOM = 1.22;                               // how much a magnifying glass 
 const drawSeeker = (g, s) => {
   g.save(); g.beginPath(); g.arc(s.x, s.y, HUNT.lens + 4, 0, 7); g.clip();
   g.translate(s.x, s.y); g.scale(ZOOM, ZOOM); g.translate(-s.x, -s.y); g.drawImage(G.h.sc.img, 0, 0); drawCritter(g, G.h, G.face); g.restore();
-  const w = 2 * HUNT.lens / .401; g.save(); g.translate(s.x, s.y); g.rotate(calm ? 0 : s.tilt); g.drawImage(art.magnifier, -w / 2, -w / 2, w, w); g.restore();
+  const w = 2 * HUNT.lens / .401; g.save(); g.translate(s.x, s.y); g.rotate(upright() + (calm ? 0 : s.tilt)); g.drawImage(art.magnifier, -w / 2, -w / 2, w, w); g.restore();
   if (s.sus > .01) { // the ring: how sure this seeker is
     const a = -Math.PI / 2; g.lineCap = 'round'; g.lineWidth = 24; g.strokeStyle = INK; g.beginPath(); g.arc(s.x, s.y, HUNT.lens + 19, 0, 7); g.stroke();
     g.lineWidth = 15; g.strokeStyle = s.sus > .65 ? '#ff5a3c' : '#ffc91f'; g.beginPath(); g.arc(s.x, s.y, HUNT.lens + 19, a, a + 2 * Math.PI * Math.min(1, s.sus)); g.stroke();
   }
-  if (s.sus > .12 || s.mode !== 'roam') { g.font = `${60 + 50 * s.sus}px "Titan One",sans-serif`; g.textAlign = 'center'; g.lineJoin = 'round'; g.lineWidth = 14; g.strokeStyle = INK; g.fillStyle = s.sus > .7 ? '#ff5a3c' : '#ffc91f'; const c = s.sus > .9 ? '!' : '?'; const y = Math.max(90, s.y - 150); g.strokeText(c, s.x, y); g.fillText(c, s.x, y); }
+  if (s.sus > .12 || s.mode !== 'roam') { g.font = `${60 + 50 * s.sus}px "Titan One",sans-serif`; g.textAlign = 'center'; g.lineJoin = 'round'; g.lineWidth = 14; g.strokeStyle = INK; g.fillStyle = s.sus > .7 ? '#ff5a3c' : '#ffc91f'; const c = s.sus > .9 ? '!' : '?'; const y = Math.max(90 - toScreen(s.x, s.y)[1], -150); g.save(); g.translate(s.x, s.y); g.rotate(upright()); g.strokeText(c, 0, y); g.fillText(c, 0, y); g.restore(); }
 };
 
 // every = 0: eyes open, it only blinks (first pictures). Otherwise the eyes are shut and it peeks every few seconds.
 // After `from` seconds it gets nervous: peeks more and more often and fidgets, so that every round ends.
-const PEEK_TIME = .6, NERVE_TIME = 14;
+const PEEK_TIME = .3, NERVE_TIME = 14, GLINT = [12, .3];     // seconds; in the dark picture: from which second a peek outside the torch glints, and how bright
 // How many gaps have passed by second t, when the gap goes from a to b while it gets nervous. Never t % gap: with a changing gap that jumps and the eyes flicker.
 const beats = (t, from, a, b) => {
   const s = clamp(t - from, 0, NERVE_TIME), k = (b - a) / NERVE_TIME;
@@ -186,15 +197,27 @@ const nerves = (t, from, every, shift = 0) => {
 const G = { mode: 'load', hides: [], h: null, t: 0, limit: 0, running: false, view: { x: W / 2, y: H / 2, z: 1 }, aim: null, duel: null, level: 1, light: { x: W / 2, y: H / 2 }, token: 0 };
 let cw = 300, ch = 400, dpr = 1;
 const wide = () => innerWidth >= innerHeight;
-const whole = () => ({ x: W / 2, y: H / 2, z: cw / W }), close = () => ({ x: G.h.x, y: G.h.y, z: cw / 290 });
-const near = () => { const z = cw / W * 1.7, hy = ch / 2 / z; return { x: clamp(G.h.x, cw / 2 / z, W - cw / 2 / z), y: wide() ? clamp(G.h.y, hy, H - hy) : Math.max(hy, G.h.y + ch * (ch < 440 ? .32 : .24) / z), z }; };
+// On a wide screen the picture is shown lying on its side, a quarter turn clockwise (the clay stays lit from above). Only the view turns:
+// places, paint and share codes always use the upright scene, so a link means the same spot on every screen.
+let turned = false;
+const upright = () => turned ? -Math.PI / 2 : 0;                       // the angle in the scene that looks upright on the screen
+const toScreen = (x, y) => turned ? [-y, x] : [x, y], fromScreen = (x, y) => turned ? [y, -x] : [x, y];   // directions
+const short = () => Math.min(cw, ch);
+const whole = () => ({ x: W / 2, y: H / 2, z: Math.max(short() / W, Math.max(cw, ch) / H) }), close = () => ({ x: G.h.x, y: G.h.y, z: short() / 290 });
+const near = () => {
+  const z = short() / W * 1.7, hx = (turned ? ch : cw) / 2 / z, hy = (turned ? cw : ch) / 2 / z;      // half of what fits on the canvas, in scene units
+  return { x: clamp(G.h.x, hx, W - hx), y: wide() ? clamp(G.h.y, hy, H - hy) : Math.max(hy, G.h.y + ch * (ch < 440 ? .32 : .24) / z), z };
+};
 const setAim = jump => { if (!G.h) return; G.aim = G.mode === 'paint' ? close() : G.mode === 'reveal' || G.mode === 'done' ? near() : whole(); if (jump || calm) G.view = { ...G.aim }; };
 const fit = () => {
-  const b = $('stage').getBoundingClientRect(), w = Math.min(b.width - 12, b.height * .75);
-  cw = Math.max(120, Math.floor(w)); ch = Math.floor(cw * 4 / 3); dpr = Math.min(2.5, devicePixelRatio || 1);
+  const b = $('stage').getBoundingClientRect(), was = upright(); turned = wide() && b.width > b.height;
+  const w = Math.max(120, Math.floor(Math.min(b.width - 12, b.height * (turned ? 4 / 3 : .75)))); cw = w; ch = Math.floor(turned ? w * .75 : w * 4 / 3);
+  if ((G.mode === 'place' || G.mode === 'paint') && !G.strokes && !G.undo.length) G.h.rot += upright() - was;      // not painted yet: it stands up again when the phone is turned
+  dpr = Math.min(2.5, devicePixelRatio || 1);
   cv.style.width = cw + 'px'; cv.style.height = ch + 'px'; cv.width = cw * dpr; cv.height = ch * dpr; setAim(true);
 };
-const toScene = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left - cw / 2) / G.view.z + G.view.x, (e.clientY - b.top - ch / 2) / G.view.z + G.view.y]; };
+const toScene = e => { const b = cv.getBoundingClientRect(), [x, y] = fromScreen(e.clientX - b.left - cw / 2, e.clientY - b.top - ch / 2); return [x / G.view.z + G.view.x, y / G.view.z + G.view.y]; };
+const toPage = (x, y) => { const b = cv.getBoundingClientRect(), v = G.view, [a, c] = toScreen((x - v.x) * v.z, (y - v.y) * v.z); return [a + b.left + cw / 2, c + b.top + ch / 2]; };   // for tests
 
 let before = 0;
 const frame = now => {
@@ -203,9 +226,9 @@ const frame = now => {
   if (G.running) step(dt);
   const v = G.view, a = G.aim, k = 1 - Math.exp(-dt * 11); v.x += (a.x - v.x) * k; v.y += (a.y - v.y) * k; v.z += (a.z - v.z) * k;
   cx.setTransform(1, 0, 0, 1, 0, 0); cx.fillStyle = INK; cx.fillRect(0, 0, cv.width, cv.height);
-  const z = v.z * dpr; cx.setTransform(z, 0, 0, z, cv.width / 2 - v.x * z, cv.height / 2 - v.y * z); cx.imageSmoothingQuality = 'high';
+  const z = v.z * dpr; const [ox, oy] = toScreen(-v.x * z, -v.y * z); cx.setTransform(...toScreen(z, 0), ...toScreen(0, z), cv.width / 2 + ox, cv.height / 2 + oy); cx.imageSmoothingQuality = 'high';
   cx.drawImage(G.h.sc.img, 0, 0);
-  if (G.mode === 'cover') return;
+  if (G.mode === 'cover') { cx.fillStyle = 'rgba(43,22,80,.45)'; cx.fillRect(0, 0, W, H); return; }      // the picture waits behind the card, the critter is not shown
   const t = now / 1000;
   if (G.mode === 'reveal') {
     G.rev = Math.min(1, (G.rev || 0) + dt * 1.6);
@@ -213,7 +236,7 @@ const frame = now => {
     spotlight(cx, G.h, G.rev); drawCritter(cx, G.h, calm ? { smile: 1, grow: 1.1 } : { smile: G.rev, hop: Math.abs(Math.sin(t * 6)) * 16, wig: Math.sin(t * 6) * .12, grow: 1 + .15 * G.rev });
   } else if (G.mode === 'seek') {
     for (const h of G.hides) { const o = h.face = h.found ? { smile: 1, wig: calm ? 0 : Math.sin(t * 6) * .1 } : h.run ? { wig: Math.sin(t * 30) * .2, hop: Math.abs(Math.sin(t * 16)) * 24, wide: true } : nerves(G.t, G.nervous, G.every, h.shift || 0); drawCritter(cx, h, o); }
-    if (G.type === 'dark') { darkness(cx, G.light); for (const h of G.hides) if (!h.face.blink) { cx.save(); place(cx, h, h.face); drawEyes(cx, h, h.face); cx.restore(); } }
+    if (G.type === 'dark') { darkness(cx, G.light); if (G.t >= GLINT[0]) for (const h of G.hides) if (!h.face.blink) { cx.save(); cx.globalAlpha = GLINT[1]; place(cx, h, h.face); drawEyes(cx, h, h.face); cx.restore(); } }
   } else if (G.mode === 'hunt') { drawCritter(cx, G.h, G.face || {}); for (const s of G.seekers) drawSeeker(cx, s); }
   else {
     if (G.mode === 'place') ring(cx, G.h, t);
@@ -242,10 +265,11 @@ const row = (...els) => { const r = el('div', 'row'); r.append(...els.filter(Boo
 const tools = (...rows) => $('tools').replaceChildren(...rows);
 const closeCard = () => { $('card').hidden = true; $('card').replaceChildren(); };
 const card = (title, text, full, ...els) => {
-  const box = el('div'); box.append(el('h2', '', title)); if (text) box.append(el('p', '', text)); box.append(...els.filter(Boolean));
+  const box = el('div'), keep = s => s.replace(/(\d) s\b/g, '$1\u00a0s');      // "12.0 s" stays on one line
+  box.append(el('h2', '', keep(title))); if (text) box.append(el('p', '', keep(text))); box.append(...els.filter(Boolean));
   $('card').className = full ? 'full' : ''; $('card').replaceChildren(box); $('card').hidden = false; P.play(false);
 };
-const later = fn => { const id = G.token; setTimeout(() => { if (id === G.token) fn(); }, calm ? 100 : 1050); };   // dropped if the player has moved on
+const later = (fn, ms = 1050) => { const id = G.token; setTimeout(() => { if (id === G.token) fn(); }, calm && ms < 1500 ? 100 : ms); };   // dropped if the player has moved on
 const bubble = (e, text) => { const s = $('stage').getBoundingClientRect(), b = el('div', 'bub', text); b.style.left = clamp(e.clientX - s.left, 60, s.width - 60) + 'px'; b.style.top = Math.max(50, e.clientY - s.top) + 'px'; $('stage').append(b); setTimeout(() => b.remove(), 1000); };
 const stars = n => { const d = el('div', 'stars'); d.setAttribute('role', 'img'); d.setAttribute('aria-label', n + ' of 3 stars'); d.innerHTML = [1, 2, 3].map(i => `<svg viewBox="0 0 24 24" class="${i <= n ? 'on' : ''}"><path d="M12 2.500l2.900 6.100 6.600.8-4.900 4.600 1.300 6.600L12 17.300l-5.900 3.300 1.300-6.600L2.500 9.400l6.600-.8z"/></svg>`).join(''); return d; };
 const bar = (part, text) => { const d = el('div', 'bar'), b = el('b'); b.style.width = clamp(part, 0, 1) * 100 + '%'; d.append(b, el('span', '', text)); return d; };
@@ -253,25 +277,35 @@ const portrait = (kind, locked) => {
   const k = canvas(220), g = k.getContext('2d'), tint = [[255, 120, 90], [130, 200, 100], [255, 190, 60], [240, 150, 190], [110, 170, 235], [180, 140, 230]][kind];
   const h = newHide({ i: 0 }, B / 2, B / 2); h.kind = kind; fill(h, locked ? [70, 50, 110] : tint); g.scale(220 / B, 220 / B); drawCritter(g, h, { blink: locked ? 1 : 0, smile: locked ? 0 : 1 }); return k;
 };
+// how close the next critter is; nothing when all are found
+const toCritter = level => {
+  const z = ZOO.find(z => z.level > level); if (!z) return null;
+  const from = [...ZOO].reverse().find(z => z.level <= level).level, left = z.level - level; return bar((level - from) / (z.level - from), `New critter in ${left}`);
+};
 const known = () => ZOO.filter(z => z.level <= G.level).length;
 
 // ---------- seek ----------
 const LINES = { 1: 'Someone is hiding in here. Tap them.', 2: 'This one uses paint. Look for the eyes.', 3: 'Eyes shut now. Wait for a peek.', 4: 'Wrong taps cost 2 seconds.' };
-const HOW = { dark: 'Lights out. Drag the torch, tap to catch.', trio: 'Three of them this time.', runner: 'This one runs when it panics.' };
+const HOW = { dark: 'Lights out. Drag the torch. Watch for a glint.', trio: 'Three of them this time.', runner: 'This one runs when it panics.' };
 const seek = (hides, kind, type = 'normal', limit = LIMIT[type], every = 5) => {
   closeCard(); G.token++;
   Object.assign(G, { mode: 'seek', hides, h: hides[0], kind, type, t: 0, limit, nervous: limit * .5, every, running: true, rev: 0, peek: false, light: { x: W / 2, y: H / 2 } });
   hides.forEach((h, i) => { h.found = h.ran = false; h.run = null; h.shift = i * 1.9; });
   setAim(true); P.play(true);
   say(kind === 'solo' ? LINES[G.level] || HOW[type] || `Picture ${G.level}` : kind === 'daily' ? `Daily hunt, ${G.daily.times.length + 1} of 3. ${HOW[type] || ''}` : 'A critter is hiding in here. Tap it.');
-  tools(kind === 'solo' && G.level > 3 ? row(btn('Hide your own', startHide)) : row());
+  if (kind !== 'solo') return tools(row());
+  const n = P.get('stars', 0), side = el('div', 'side'); if (n) side.append(el('p', '', `${n} star${n > 1 ? 's' : ''}`));      // only where the picture leaves an empty panel beside it
+  if (G.level < 4) return tools(side);
+  const to = toCritter(G.level); if (to) side.append(to); side.append(row(btn('Daily hunt', daily)));
+  tools(side, row(btn('Hide your own', startHide)));
 };
 const wait = async p => { const id = ++G.token; G.running = false; say('Rolling out the clay'); try { const v = await p; return id === G.token ? v : null; } catch { if (id === G.token) card('No connection', 'The picture did not load.', false, btn('Try again', menu, 'go')); return null; } };
-const bots = (sc, type, skill, seed, size, kinds) => { const a = []; for (let i = 0; i < (type === 'trio' ? 3 : 1); i++) a.push(botHide(sc, skill, seed + i * 101, { away: a, size, kinds })); return a; };
+const bots = (sc, type, skill, seed, size, kinds, hide = botHide) => { const a = []; for (let i = 0; i < (type === 'trio' ? 3 : 1); i++) a.push(hide(sc, skill, seed + i * 101, { away: a, size, kinds })); return a; };
 const solo = async () => {
-  G.duel = null; closeCard(); const L = G.level, type = typeOf(L), sc = await wait(need((L - 1) % SCENES.length)); if (!sc) return;
+  G.duel = null; G.moved = false; closeCard(); const L = G.level, type = typeOf(L), sc = await wait(need((L - 1) % SCENES.length)); if (!sc) return;
+  const step = L < SMART.from ? L : Math.max(SMART.from - 1, Math.min(L, 11) - (G.attempt || 0));      // not found: the next try is one step easier; 11 is where skillOf stops growing
   const seed = L * 7919 + 13 + (G.attempt || 0) * 577;
-  seek(L === 1 ? [botHide(sc, 0, seed, { first: true })] : bots(sc, type, skillOf(L), seed, sizeOf(L), Math.max(2, known())), 'solo', type, LIMIT[type], L < 3 ? 0 : Math.min(6, 1.2 + L * .4));
+  seek(L === 1 ? [botHide(sc, 0, seed, { first: true })] : bots(sc, type, skillOf(step), seed, sizeOf(L), Math.max(2, known()), step < SMART.from ? botHide : smartHide), 'solo', type, LIMIT[type], L < 3 ? 0 : Math.min(6, 1.2 + L * .4));
   need(L % SCENES.length).catch(() => { });      // the next picture loads while this one is played
 };
 const guess = e => {
@@ -297,12 +331,15 @@ const finishSeek = found => {
 const endSolo = (found, t) => {
   if (!found) { G.attempt = (G.attempt || 0) + 1; return later(() => card('You looked right past me', 'Watch for a peek. They cannot keep their eyes shut for long.', false, btn('Try again', solo, 'go'), btn('Skip this one', next))); }
   const n = starsFor(G.type, t); P.set('stars', P.get('stars', 0) + n);
-  const z = ZOO.find(z => z.level > G.level), from = [...ZOO].reverse().find(z => z.level <= G.level).level, turn = G.level >= 3 && !P.get('hidden', false);
+  const L = G.level, z = ZOO.find(z => z.level > L), from = [...ZOO].reverse().find(z => z.level <= L).level, turn = L >= 3 && !P.get('hidden', false);
+  const offer = L >= 6 && !turn && z?.level !== L + 1 && !dailyNow() && P.get('offered', '') !== today();      // the daily hunt is offered once a day, and never in the way of a new critter
+  advance(); G.moved = true;                      // saved now: leaving from this card does not repeat the picture
   later(() => { if (n === 3) P.sfx('win', .8);
-    card(`Found in ${sec(t)}`, turn ? 'Think you can hide better than that?' : '', false, stars(n), z && bar((G.level + 1 - from) / (z.level - from), z.level - G.level === 1 ? 'New critter!' : `New critter in ${z.level - G.level - 1}`),
-      turn && btn('Your turn to hide', z && z.level - G.level === 1 ? next : () => { advance(); startHide(); }, 'go'), btn('Next picture', next, turn ? '' : 'go')); });
+    if (offer) P.set('offered', today());
+    card(`Found in ${sec(t)}`, turn ? 'Think you can hide better than that?' : offer ? 'The daily hunt is on: three pictures, the same for everyone.' : '', false, stars(n), z && bar((L + 1 - from) / (z.level - from), z.level - L === 1 ? 'New critter!' : `New critter in ${z.level - L - 1}`),
+      turn && btn('Your turn to hide', z && z.level - L === 1 ? next : () => { G.moved = false; startHide(); }, 'go'), btn('Next picture', next, turn ? '' : 'go'), offer && btn('Daily hunt', daily)); });
 };
-const advance = () => { G.level++; G.attempt = 0; P.set('level', G.level); };
+const advance = () => { if (G.moved) { G.moved = false; return; } G.level++; G.attempt = 0; P.set('level', G.level); };
 const next = () => {
   advance(); const i = ZOO.findIndex(z => z.level === G.level); if (i < 1) return solo();
   P.sfx('win'); P.happy(); G.token++;
@@ -314,28 +351,34 @@ const next = () => {
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(v => String(v).padStart(2, '0')).join('-'); };
 const dayNumber = s => Math.round(Date.UTC(...s.split('-').map((v, i) => i === 1 ? v - 1 : +v)) / 864e5);
 const DAILY = [['normal', .5], ['dark', .6], ['trio', .72]];
-const daily = () => { const d = P.get('daily', null); if (d && d.day === today()) return dailyCard(d); G.daily = { day: today(), times: [] }; dailyRound(); };
+const dailyNow = () => { const d = P.get('daily', null); return d && d.day === today() && Array.isArray(d.times) ? d : null; };
+const daily = () => {
+  const d = dailyNow(); if (d && d.times.length > 2) { G.running = false; G.token++; return dailyCard(d, true); }      // the round behind the card stops
+  const old = P.get('daily', null), run = old && old.times?.length > 2 && dayNumber(today()) - dayNumber(old.day) === 1 ? (old.streak || 1) + 1 : 1;
+  G.duel = null; G.daily = d || { day: today(), times: [], found: [], streak: run }; dailyRound();      // left in the middle: goes on with the next picture
+};
 const dailyRound = async () => {
   closeCard(); const i = G.daily.times.length, n = dayNumber(G.daily.day), sc = await wait(need((n * 5 + i * 4 + 1) % SCENES.length)); if (!sc) return;
   seek(bots(sc, DAILY[i][0], DAILY[i][1], n * 31 + i * 7 + 5, 1, ZOO.length), 'daily', DAILY[i][0]);
 };
 const endDaily = (found, t) => {
-  G.daily.times.push(Math.round((found ? t : G.limit) * 10) / 10); const n = G.daily.times.length;
-  if (n < 3) return later(() => card(found ? `Found in ${sec(t)}` : 'That one got away', `${3 - n} more to go.`, false, btn('Next picture', dailyRound, 'go')));
-  const old = P.get('daily', null), streak = old && dayNumber(G.daily.day) - dayNumber(old.day) === 1 ? (old.streak || 1) + 1 : 1, d = { ...G.daily, streak }; P.set('daily', d);
-  later(() => { P.sfx('win'); dailyCard(d); });
+  const d = G.daily = { ...G.daily, times: [...G.daily.times, Math.round((found ? t : G.limit) * 10) / 10], found: [...foundIn(G.daily), found] }, n = d.times.length; P.set('daily', d);
+  later(() => { if (n > 2) { P.sfx('win'); dailyCard(d); } else card(found ? `Found in ${sec(t)}` : 'That one got away', `${3 - n} more to go.`, false, btn('Next picture', dailyRound, 'go')); }, found ? 1050 : 2000);   // a missed critter stays in sight for a moment
 };
-const dailyCard = d => {
-  const total = d.times.reduce((a, b) => a + b, 0), text = `Hidoodle daily hunt, ${d.day}: ${d.times.map(sec).join(' + ')} = ${sec(total)}. Beat that.`;
-  const b = btn('Copy my result', async () => { try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = text; } });
-  card(sec(total), `${d.times.map(sec).join(', ')}. ${d.streak > 1 ? `${d.streak} days in a row.` : 'A new hunt starts tomorrow.'}`, true, b, btn('Keep playing', solo, 'go'));
+const foundIn = d => d.found || d.times.map((t, i) => t < LIMIT[DAILY[i][0]]);      // saves before 2026-12-22 have only the times
+const dailyCard = (d, full) => {
+  const total = sec(d.times.reduce((a, b) => a + b, 0)), hits = foundIn(d), dots = hits.map(v => v ? '\u{1F7E2}' : '\u{1F534}').join(''), run = d.streak || 1;
+  const text = `Hidoodle daily hunt, ${d.day}\n${dots} ${total}${P.canLink() && P.canLeave() ? '\n' + location.href.split('#')[0] : ''}`;
+  const b = btn('Copy my result', async () => { try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = text; } }), line = el('div', 'dots', dots); line.setAttribute('aria-hidden', 'true');
+  const pair = el('div', 'pair'); pair.append(btn('Keep playing', solo, 'go'), b);
+  card('Daily hunt done', `${hits.filter(Boolean).length} of 3 found, ${total}.`, full, line, el('p', '', `Day ${run}. Come back tomorrow for day ${run + 1}.`), pair);
 };
 
 // ---------- hide ----------
 const startHide = async () => {
   P.room(null); closeCard(); const sc = await wait(need(((G.h ? G.h.scene : 0) + 1) % SCENES.length)); if (!sc) return;
-  const h = newHide(sc); h.kind = G.kindWanted ?? Math.min(known() - 1, P.get('kind', 0)); G.kindWanted = null;
-  Object.assign(G, { mode: 'place', h, hides: [h], running: false, peek: false, undo: [], color: null, size: 1, strokes: 0 });
+  const h = newHide(sc); h.kind = G.kindWanted ?? Math.min(known() - 1, P.get('kind', 0)); G.kindWanted = null; h.rot = upright();
+  Object.assign(G, { mode: 'place', h, hides: [h], running: false, peek: false, undo: [], color: null, size: 2, strokes: 0 });      // the large brush: with it Fill and 12 touches are enough for about 60%
   $('clock').textContent = ''; setAim(true); P.play(true); placeTools();
 };
 const placeTools = () => {
@@ -346,7 +389,7 @@ const placeTools = () => {
   strip.scrollLeft = at;
 };
 const startPaint = () => { closeCard(); G.token++; G.mode = 'paint'; setAim(); P.play(true); paintTools(); paintHelp(); };
-const paintHelp = () => say(!G.color ? 'Touch the picture to pick up a colour.' : !G.strokes ? 'Rub it onto your critter, or Fill paints it all.' : G.peek ? 'Touch to pick the colour behind the critter.' : 'Pick more colours. Match what is behind.');
+const paintHelp = () => say(G.peek ? 'Touch the critter: it takes the colour behind your finger.' : !G.color ? 'Touch the picture to pick up a colour.' : !G.strokes ? 'Rub it onto your critter, or Fill paints it all.' : 'Press Peek and touch the critter again: it copies what is behind.');
 let meter, swatch;
 const newMeter = () => { const m = el('div', 'meter'); m.append(el('b'), el('span')); return m; };
 const setMeter = (m, part, text) => { m.firstChild.style.width = part * 100 + '%'; m.lastChild.textContent = text; };
@@ -387,7 +430,7 @@ const lesson = after => {
 };
 const lessonStep = dt => {
   const L = G.lesson, s = G.seekers[0], h = G.h, held = G.hold, side = h.x > W / 2 ? -1 : 1, go = (n, text) => { L.n = n; L.t = 0; if (text) say(text); };
-  const fly = (x, y, v) => { const dx = x - s.x, dy = y - s.y, d = Math.hypot(dx, dy), k = d < 1 ? 0 : Math.min(v, d * 4) * dt / d; s.x += dx * k; s.y += dy * k; s.tilt += (clamp(dx / 900, -.12, .12) - s.tilt) * Math.min(1, dt * 10); return d; };
+  const fly = (x, y, v) => { const dx = x - s.x, dy = y - s.y, d = Math.hypot(dx, dy), k = d < 1 ? 0 : Math.min(v, d * 4) * dt / d; s.x += dx * k; s.y += dy * k; s.tilt += (clamp(toScreen(dx, dy)[0] / 900, -.12, .12) - s.tilt) * Math.min(1, dt * 10); return d; };
   L.t += dt; G.face = { blink: 1, grow: held ? .97 : 1 };
   G.air = held ? Math.max(.12, G.air - dt / HUNT.breath) : Math.min(1, G.air + dt / 1.6); setMeter(breath, G.air, held ? 'Holding' : 'Breath'); breath.classList.toggle('low', G.air < .3);
   const near = () => fly(h.x + Math.cos(G.t * 2) * 16, h.y + Math.sin(G.t * 2.6) * 16, 420) < 60;
@@ -419,7 +462,7 @@ const come = (s, x, y, miss) => { s.mode = 'come'; s.rest = 0; s.tx = clamp(x + 
 const feel = (s, x, y) => { s.mode = 'feel'; s.spot = { x, y }; s.until = G.t + between(HUNT.feel); s.called = false; P.sfx('paint_smear', .6); if (!G.told) { G.told = true; say('The ring is filling. Hold now, let go before it gasps!'); } };
 const huntStep = dt => {
   const h = G.h, held = G.hold && G.gasp <= 0;
-  $('clock').textContent = Math.floor(G.t);
+  $('clock').textContent = `${Math.floor(G.t)}/${HUNT.time}`;
   if (held) { G.air -= dt / HUNT.breath; if (G.air <= 0) { G.air = 0; G.gasp = HUNT.gasp; G.hold = false; P.sfx('gasp'); } } else { G.gasp -= dt; if (G.gasp <= 0) G.air = Math.min(1, G.air + dt / HUNT.refill); }
   setMeter(breath, G.air, G.gasp > 0 ? 'Gasp!' : held ? 'Holding' : 'Breath'); breath.classList.toggle('low', G.air < .3);
   if (G.busted) return bust(dt);
@@ -435,7 +478,7 @@ const huntStep = dt => {
     s.sus = Math.max(0, s.sus + dt * (!over ? -.2 : held ? paint * HUNT.held - HUNT.calm : paint * part));
     if (over && !s.over && !eyes) G.peekAt = Math.max(G.peekAt, G.t + HUNT.freeze); s.over = over;       // it freezes for a moment when a glass arrives: time to react
     s.eyes = eyes && Math.hypot(s.x - ex, s.y - ey) < inGlass + 6 ? (s.eyes || 0) + dt : 0; const seen = s.eyes > .15;
-    if (seen || s.sus >= 1) { G.busted = { s, t: .8, why: seen ? loud ? 'It ran out of breath right under the glass.' : 'It peeked right under the glass.' : G.score < 60 ? `The ring filled up fast: the paint is only ${G.score}% right.` : 'The ring filled up. Hold your breath sooner.' }; s.sus = 1; P.sfx('gasp'); return; }
+    if (seen || s.sus >= 1) { G.busted = { s, t: .8, at: G.t, why: seen ? loud ? 'It ran out of breath right under the glass.' : 'It peeked right under the glass.' : G.score < 60 ? `The ring filled up fast: the paint is only ${G.score}% right.` : 'The ring filled up. Hold your breath sooner.' }; s.sus = 1; P.sfx('gasp'); return; }
     // what it noticed
     if (over && s.sus > .15 && s.mode !== 'feel' && G.t > s.bored) feel(s, h.x + (Math.random() - .5) * 110, h.y + (Math.random() - .5) * 110);
     else if (s.mode === 'roam' && (eyes && away < HUNT.sight || loud && away < 2 * HUNT.sight) && G.t > s.bored && G.t - s.saw > 3) { s.saw = G.t; come(s, h.x, h.y, 170); }
@@ -452,15 +495,15 @@ const huntStep = dt => {
     if (s.rest > 0) s.rest -= dt;
     else if (d < 14 && s.mode !== 'feel') { if (s.mode === 'come') feel(s, s.x, s.y); else { s.rest = .15 + Math.random() * .4; roam(s); } }
     else if (d > 1) { const v = Math.min(speed, d * 5) * dt; s.x += dx / d * v; s.y += dy / d * v; }
-    s.tilt += ((s.mode === 'feel' ? Math.sin(G.t * 7) * .16 : clamp(dx / 900, -.12, .12)) - s.tilt) * Math.min(1, dt * 10);
+    s.tilt += ((s.mode === 'feel' ? Math.sin(G.t * 7) * .16 : clamp(toScreen(dx, dy)[0] / 900, -.12, .12)) - s.tilt) * Math.min(1, dt * 10);
     G.looked.forEach((_, i) => { if (Math.hypot((i % 6 + .5) * CELL - s.x, ((i / 6 | 0) + .5) * CELL - s.y) < 110) G.looked[i] = G.t; });
   }
   if (G.t >= HUNT.time) finishHunt(null);
 };
 // the seeker has it: everybody sees why before the card comes
-const bust = dt => { const b = G.busted, h = G.h, k = Math.min(1, dt * 9); b.t -= dt; b.s.x += (h.x - b.s.x) * k; b.s.y += (h.y - b.s.y) * k; b.s.tilt *= 1 - k; G.face = { wide: true, look: 0 }; if (b.t <= 0) { const why = b.why; G.busted = null; finishHunt(why); } };
-const finishHunt = why => {
-  const t = Math.min(G.t, HUNT.time), id = SCENES[G.h.scene].id, best = P.get('hunt', {}), old = best[id] || 0, n = HUNT.stars.filter(s => t >= s).length;
+const bust = dt => { const b = G.busted, h = G.h, k = Math.min(1, dt * 9); b.t -= dt; b.s.x += (h.x - b.s.x) * k; b.s.y += (h.y - b.s.y) * k; b.s.tilt *= 1 - k; G.face = { wide: true, look: 0 }; if (b.t <= 0) { const why = b.why, at = b.at; G.busted = null; finishHunt(why, at); } };
+const finishHunt = (why, at = G.t) => {
+  const t = Math.min(at, HUNT.time), id = SCENES[G.h.scene].id, best = P.get('hunt', {}), old = best[id] || 0, n = HUNT.stars.filter(s => t >= s).length;
   G.running = false; G.mode = 'reveal'; G.rev = 0; G.token++; setAim(); $('clock').textContent = ''; say(''); tools(row()); P.sfx(why ? 'lost' : 'win'); P.play(false);
   if (t > old) { best[id] = Math.round(t * 10) / 10; P.set('hunt', best); }
   later(() => { if (!why) P.happy();
@@ -472,18 +515,33 @@ const finishHunt = why => {
 // ---------- friends ----------
 const cover = () => { G.mode = 'cover'; card('No peeking', `Let the seeker take over. They get ${LIMIT.friend} seconds, and every wrong tap costs ${WRONG_TAP_COST}.`, true, btn('I am the seeker', () => seek([G.h], 'pass', 'normal', LIMIT.friend), 'go')); };
 const endPass = (found, t) => { const was = G.last; G.last = t; later(() => card(found ? 'Gotcha!' : 'Still hidden!', `It survived ${sec(t)}.${was == null ? ' Can you hide longer?' : ` The round before: ${sec(was)}.`}`, false, btn('Swap. Now you hide', startHide, 'go'), btn('Play alone', solo))); };
-const score = d => `You ${sec(d.me)}, them ${sec(d.them)}. First to ${DUEL_GOAL} wins.`;
+// One exchange of links is one duel: both hide once, the critter that stayed hidden longer wins. The one who hid first sees the result first, the other in the rematch link.
+const tenths = t => Math.round(t * 10);
+const verdict = (mine, theirs) => mine > theirs ? 'You win this one!' : mine < theirs ? 'They win this one' : 'A draw';
+const lasted = (mine, theirs, d) => `Yours lasted ${sec(mine)}, theirs ${sec(theirs)}. Score ${d.me}:${d.them}.`;
+const duelRules = () => {
+  const list = el('ol'); for (const s of ['You hide a critter and send the link.', 'Your friend looks for it, then hides one for you.', 'The critter that stays hidden longer wins.']) list.append(el('li', '', s));
+  card('How a duel works', '', true, list, el('p', '', 'Same time, or nobody found: a draw.'), btn('Hide my critter', () => { G.duel = null; G.friendly = true; startHide(); }, 'go'), btn('Back', menu));
+};
 const receive = h => {
-  G.token++; const d = G.duel = h.duel, won = d.me >= DUEL_GOAL;
+  G.token++; const d = G.duel = h.duel;
   Object.assign(G, { mode: 'cover', h, hides: [h], running: false }); setAim(true); $('clock').textContent = ''; say(''); tools(row());
-  const go = btn('Start looking', () => seek([h], 'duel', 'normal', LIMIT.friend), 'go');
-  if (won) { P.sfx('win'); card('You won the duel!', `${sec(d.me)} against ${sec(d.them)}. They want a rematch and are hiding already.`, true, go); d.me = d.them = 0; d.round = 1; }
-  else if (d.round < 2) card('Someone is hiding from you', `Find the critter in ${LIMIT.friend} seconds. Then hide one back.`, true, go);
-  else card(d.last >= LIMIT.friend ? 'They never found you!' : `They found you in ${sec(d.last)}`, `${score(d)} Now find theirs.`, true, go);
+  d.key = [h.scene, h.kind, Math.round(h.x), Math.round(h.y), d.last, d.me, d.them].join();      // an answer link counts once: opened again, it shows the result it gave
+  const was = d.got === 'answer' && P.get('played', null);
+  if (was && was.key === d.key) { Object.assign(d, { me: was.me, them: was.them, last: was.last, prev: was.prev, send: 'rematch' });
+    return card(verdict(d.prev, d.last), `${lasted(d.prev, d.last, d)} This duel is over.`, false, btn('Rematch', startHide, 'go'), btn('Play alone', solo)); }
+  const go = btn('Start looking', () => seek([h], 'duel', 'normal', LIMIT.friend), 'go'), unseen = d.last >= LIMIT.friend, tally = d.me + d.them ? ` Score ${d.me}:${d.them}.` : '';
+  if (d.got === 'first') card('Someone is hiding from you', `Find the critter in ${LIMIT.friend} seconds, then hide one back. The one that stays hidden longer wins.`, false, go);
+  else if (d.got === 'answer') card(unseen ? 'They never found you!' : `They found you in ${sec(d.last)}`, `Your turn to look. Find theirs ${unseen ? '' : 'faster '}and you win.${tally}`, false, go);
+  else { if (d.last > d.prev) P.sfx('win'); card(verdict(d.last, d.prev), `${lasted(d.last, d.prev, d)} They want a rematch and are hiding already.`, false, go); }
 };
 const endDuel = (found, t) => {
-  const d = G.duel; d.them += t; d.last = t; const lost = d.them >= DUEL_GOAL;
-  later(() => card(lost ? 'They won the duel' : found ? 'Gotcha!' : 'Still hidden!', `${found ? `It survived ${sec(t)}.` : `Nobody found it in ${G.limit} seconds.`} ${lost ? `${sec(d.them)} against your ${sec(d.me)}. Ask for a rematch.` : score(d)}`, false, btn(lost ? 'Rematch. Hide one back' : 'Hide one back', startHide, 'go'), btn('Play alone', solo)));
+  const d = G.duel, over = d.got === 'answer'; t = tenths(found ? Math.min(t, LIMIT.friend - .1) : t) / 10;      // the full time means nobody found it, also for the friend
+  if (over) { const mine = d.last; if (mine > t) d.me++; else if (mine < t) d.them++; Object.assign(d, { last: t, prev: mine, send: 'rematch' }); P.set('played', { key: d.key, me: d.me, them: d.them, last: t, prev: mine }); } else Object.assign(d, { last: t, prev: 0, send: 'answer' });
+  later(() => {
+    if (over && d.prev > t) P.sfx('win');
+    card(over ? verdict(d.prev, t) : found ? 'Gotcha!' : 'Still hidden!', over ? lasted(d.prev, t, d) : `Theirs lasted ${sec(t)}. ${found ? 'Hide yours: if it stays hidden longer, you win.' : 'Hide yours so well that they give up too, and it is a draw.'}`, false,
+      btn(over ? 'Rematch' : 'Hide one back', startHide, 'go'), btn('Play alone', solo)); }, found ? 1050 : 2000);
 };
 const link = (label, href) => { const a = el('a', 'button', label); a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a; };
 const qrPicture = text => {
@@ -493,13 +551,14 @@ const qrPicture = text => {
 };
 const send = () => {
   const code = encode(G.h), d = G.duel, url = P.canLink() ? P.link(code) : null, e = encodeURIComponent; P.room(code);
-  const words = d ? `${d.last >= LIMIT.friend ? 'I could not find yours.' : `Found yours in ${sec(d.last)}.`} Now find mine:` : `I am hiding in this picture. Find me in ${LIMIT.friend} seconds:`, text = `${words} ${url || code}`;
+  const mine = d && (d.last >= LIMIT.friend ? 'I could not find yours.' : `Found yours in ${sec(d.last)}.`);
+  const words = d ? d.send === 'rematch' ? `${mine} Mine lasted ${sec(d.prev)}. Score ${d.me}:${d.them}, me first. Rematch, find me:` : `${mine} Now find mine. The one that stays hidden longer wins:` : `I am hiding in this picture. Find me in ${LIMIT.friend} seconds:`, text = `${words} ${url || code}`;
   const box = el('textarea'); box.readOnly = true; box.hidden = true; box.value = text; box.setAttribute('aria-label', 'Text for your friend');
   const copy = btn(url ? 'Copy link' : 'Copy code', async () => { try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied. Paste it in a chat'; } catch { box.hidden = false; box.focus(); box.select(); copy.textContent = 'Copy the text below'; } }, 'go');
   const share = url && P.canShare() && btn('Choose an app', async () => { try { await navigator.share({ text: words, url }); } catch (x) { if (x.name !== 'AbortError') { share.remove(); copy.click(); } } }, 'go'); if (share) copy.className = '';
-  const ways = el('div', 'ways'); ways.append(...[share, copy, box, url && P.canLeave() && row(link('WhatsApp', `https://wa.me/?text=${e(text)}`), link('Telegram', `https://t.me/share/url?url=${e(url)}&text=${e(words)}`)), btn('Play while you wait', solo), btn('Back', () => { G.mode = 'done'; setAim(); hidden(); })].filter(Boolean));
+  const ways = el('div', 'ways'); ways.append(...[share, copy, box, url && P.canLeave() && row(link('WhatsApp', `https://wa.me/?text=${e(text)}`), link('Telegram', `https://t.me/share/url?url=${e(url)}&text=${e(words)}`)), row(btn('Play while you wait', solo), btn('Back', () => { G.mode = 'done'; setAim(); hidden(); }))].filter(Boolean));
   const both = el('div', 'share'); if (url) both.append(qrPicture(url)); both.append(ways);
-  card('Send it to a friend', url ? 'The link opens the hunt, nothing to install. Their answer brings your score back.' : 'Your friend pastes the code into the menu of this game: "I have a code".', true, both);
+  card('Send it to a friend', url ? 'The link opens the hunt, nothing to install. Their answer shows how long you lasted.' : 'Your friend pastes the code into the menu of this game: "I have a code".', true, both);
 };
 const askCode = () => {
   const box = el('textarea'), err = el('p'); err.id = 'err'; box.id = 'code'; box.placeholder = 'Paste here'; box.setAttribute('aria-label', 'Link or code from a friend');
@@ -511,9 +570,9 @@ addEventListener('paste', async e => { const t = e.clipboardData?.getData('text'
 // ---------- menu ----------
 const menu = () => {
   G.token++; G.running = false; G.friendly = false; $('clock').textContent = ''; say(''); tools(row());
-  const d = P.get('daily', null), done = d && d.day === today(), item = (label, small, fn, cls) => { const b = btn(label, fn, cls); b.append(el('small', '', small)); return b; }, m = el('div', 'menu');
-  m.append(item('Play', `Picture ${G.level}`, () => { G.attempt = 0; solo(); }, 'go'), item('Daily hunt', done ? sec(d.times.reduce((a, b) => a + b, 0)) : 'New today', daily), item('Hide', 'Fool the seekers', () => { G.duel = null; startHide(); }),
-    item('Duel', 'Send a hide to a friend', () => { G.duel = null; G.friendly = true; startHide(); }), item('Critters', `${known()} of ${ZOO.length}`, zoo));
+  const d = dailyNow(), n = d ? d.times.length : 0, item = (label, small, fn, cls) => { const b = btn(label, fn, cls); b.append(el('small', '', small)); return b; }, m = el('div', 'menu');
+  m.append(item('Play', `Picture ${G.level}`, () => { G.attempt = 0; solo(); }, 'go'), item('Daily hunt', n > 2 ? `${foundIn(d).filter(Boolean).length} of 3 found` : n ? `Go on: ${n} of 3 done` : 'New today', daily), item('Hide', 'Fool the seekers', () => { G.duel = null; startHide(); }),
+    item('Duel', 'Send a hide to a friend', duelRules), item('Critters', `${known()} of ${ZOO.length}`, zoo));
   const help = btn('How to hide', teach);
   const t = (kind, name) => btn(`${name} ${P.want[kind] ? 'on' : 'off'}`, () => { P.sound(kind, !P.want[kind]); muteIcon(); menu(); });
   card('Hidoodle', `${P.get('stars', 0)} stars`, true, m, row(t('sound', 'Sound'), t('music', 'Music'), help), !P.canLink() && btn('I have a code', askCode));
@@ -531,8 +590,9 @@ for (const n of ['pointerdown', 'pointerup', 'keydown']) addEventListener(n, P.u
 
 // ---------- pointer ----------
 let drag = null, loupe = null;
+const takeColour = e => { const p = toScene(e); G.color = sample(G.h.sc, clamp(p[0], 0, W - 1), clamp(p[1], 0, H - 1), 2); swatch.style.background = css(G.color); };
 const pick = e => {
-  const p = toScene(e); G.color = sample(G.h.sc, clamp(p[0], 0, W - 1), clamp(p[1], 0, H - 1), 2); swatch.style.background = css(G.color);
+  takeColour(e);
   if (!loupe) { loupe = el('div'); loupe.id = 'loupe'; $('stage').append(loupe); P.sfx('pick_colour'); }
   const s = $('stage').getBoundingClientRect(); loupe.style.left = e.clientX - s.left + 'px'; loupe.style.top = e.clientY - s.top + 'px'; loupe.style.background = css(G.color);
 };
@@ -544,8 +604,10 @@ cv.addEventListener('pointerdown', e => {
   else if (G.mode === 'place') { const p = toScene(e), on = Math.hypot(p[0] - G.h.x, p[1] - G.h.y) < 130; drag = { id: e.pointerId, kind: 'move', dx: on ? G.h.x - p[0] : 0, dy: on ? G.h.y - p[1] : 0 }; moveTo(p); }
   else if (G.mode === 'paint') {
     const l = toLocal(G.h, ...toScene(e));
-    const r = BRUSH[G.size] / 2, near = G.color && [0, 1, 2, 3, 4, 5, 6, 7].some(i => inside(G.h, [l[0] + Math.cos(i * .785) * r, l[1] + Math.sin(i * .785) * r]));   // a stroke started just beside the body still paints
-    if ((inside(G.h, l) || near) && !G.peek) { if (!G.color) return paintHelp(); keep(); dab(G.h, l, l, BRUSH[G.size], G.color); drag = { id: e.pointerId, kind: 'paint', l }; P.sfx('paint_smear', .8); }
+    const r = BRUSH[G.size] / 2, near = (G.color || G.peek) && [0, 1, 2, 3, 4, 5, 6, 7].some(i => inside(G.h, [l[0] + Math.cos(i * .785) * r, l[1] + Math.sin(i * .785) * r]));   // a stroke started just beside the body still paints
+    if (inside(G.h, l) || near) {
+      if (G.peek) takeColour(e); else if (!G.color) return paintHelp();      // with Peek on one touch does both: the colour is taken once, where the stroke starts
+      keep(); dab(G.h, l, l, BRUSH[G.size], G.color); drag = { id: e.pointerId, kind: 'paint', l }; P.sfx('paint_smear', .8); }
     else { drag = { id: e.pointerId, kind: 'pick' }; pick(e); }
   } else return;
   try { cv.setPointerCapture(e.pointerId); } catch { }
@@ -581,5 +643,5 @@ new ResizeObserver(fit).observe($('stage'));
   const sc = await wait(need((G.level - 1) % SCENES.length)); if (sc) { G.h = newHide(sc); G.hides = []; G.mode = 'cover'; setAim(true); } menu();
 })();
 
-window.hidoodle = { G, P, need, botHide, bots, hiddenScore, encode, decode, receive, seek, solo, next, menu, hunt, face, lesson, step, daily, send, startPaint, nerves, typeOf, skillOf, sizeOf, newHide, toWorld, sample, drawCritter, drawSeeker, fill, W, H, HUNT };   // for tests
+window.hidoodle = { G, P, need, botHide, smartHide, bots, hiddenScore, encode, decode, receive, seek, solo, next, menu, hunt, face, lesson, step, daily, send, startPaint, nerves, typeOf, skillOf, sizeOf, newHide, toWorld, toPage, upright, sample, drawCritter, drawSeeker, fill, W, H, HUNT };   // for tests
 }
