@@ -9,9 +9,8 @@ window.Platform = (() => {
   const init = async () => {
     if (!onCG) return;
     try {
-      await withLimit(script('https://sdk.crazygames.com/crazygames-sdk-v3.js'), 6000);
-      await withLimit(window.CrazyGames.SDK.init(), 6000);
-      sdk = window.CrazyGames.SDK;
+      await withLimit(script('https://sdk.crazygames.com/crazygames-sdk-v3.js').then(() => window.CrazyGames.SDK.init()), 6000);   // one limit for both steps: the player is waiting
+      sdk = window.CrazyGames.SDK; quiet(bringBack);
       mutedBySite = !!sdk.game.settings?.muteAudio;
       sdk.game.addSettingsChangeListener?.(s => { mutedBySite = !!s.muteAudio; applyVolume(); });
     } catch (e) { sdk = null; console.warn('CrazyGames SDK is not available, playing without it'); }
@@ -22,6 +21,23 @@ window.Platform = (() => {
   const KEY = 'hd1.';
   const get = (k, d) => quiet(() => { const v = (sdk ? sdk.data : localStorage).getItem(KEY + k); return v == null ? d : JSON.parse(v); }) ?? d;
   const set = (k, v) => { quiet(() => (sdk ? sdk.data : localStorage).setItem(KEY + k, JSON.stringify(v))); };
+  // A visit without the SDK (slow network) saves to localStorage. The next good visit brings that progress into the Data Module.
+  // Damaged values count as nothing. Merging twice gives the same result, so the local copy goes only when a later start finds everything already there.
+  const num = v => Number.isFinite(v) ? v : 0, more = (a, b) => Math.max(num(a), num(b)), either = (a, b) => a === true || b === true, first = (a, b) => a ?? b;
+  const bests = (a, b) => { const o = { ...a }; for (const k in b) o[k] = more(o[k], b[k]); return o; };
+  const dayNo = d => Date.parse(d?.day) / 864e5;
+  const daily = (a, b) => {
+    if (!(dayNo(b) > 0) || !Array.isArray(b.times) || dayNo(a) >= dayNo(b)) return a;
+    const days = dayNo(b) - dayNo(a), n = num(b.streak); return days <= n ? { ...b, streak: num(a.streak) + days } : b;      // the run of days started before the visit without the SDK
+  };
+  const MERGE = { level: more, stars: more, taught: either, hidden: either, hunt: bests, daily, kind: first, sound: first, music: first };
+  const bringBack = () => {
+    for (const k in MERGE) quiet(() => {
+      const raw = localStorage.getItem(KEY + k); if (raw == null) return;
+      const kept = get(k, null), v = MERGE[k](kept, JSON.parse(raw));
+      if (v == null || JSON.stringify(v) === JSON.stringify(kept)) localStorage.removeItem(KEY + k); else set(k, v);
+    });
+  };
 
   // ---------- links ----------
   const claudePage = () => !!window.claude || /claude/.test(location.hostname);

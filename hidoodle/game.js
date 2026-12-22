@@ -168,11 +168,17 @@ const drawSeeker = (g, s) => {
 
 // every = 0: eyes open, it only blinks (first pictures). Otherwise the eyes are shut and it peeks every few seconds.
 // After `from` seconds it gets nervous: peeks more and more often and fidgets, so that every round ends.
-const PEEK_TIME = .6;
+const PEEK_TIME = .6, NERVE_TIME = 14;
+// How many gaps have passed by second t, when the gap goes from a to b while it gets nervous. Never t % gap: with a changing gap that jumps and the eyes flicker.
+const beats = (t, from, a, b) => {
+  const s = clamp(t - from, 0, NERVE_TIME), k = (b - a) / NERVE_TIME;
+  return Math.min(t, from) / a + (Math.abs(k) < 1e-6 ? s / a : Math.log(1 + k * s / a) / k) + Math.max(0, t - from - NERVE_TIME) / b;
+};
+const part = x => x - Math.floor(x);
 const nerves = (t, from, every, shift = 0) => {
-  const n = clamp((t - from) / 14, 0, 1), o = { look: Math.sin((t + shift) * 1.7) > .3 ? 1 : -.4 }; t += shift;
-  if (every) { const gap = every + (1 - every) * n; o.blink = (t + gap * .35) % gap < gap - PEEK_TIME ? 1 : 0; } else o.blink = t % 4 > 3.86 ? 1 : 0;
-  if (n > 0 && !calm && t % (4 - 2.6 * n) < .6) o.wig = Math.sin(t * 26) * (.03 + .12 * n);
+  const n = clamp((t - from) / NERVE_TIME, 0, 1), o = { look: Math.sin((t + shift) * 1.7) > .3 ? 1 : -.4 };
+  if (every) { const gap = every + (1 - every) * n; o.blink = part(beats(t, from, every, 1) + shift / every + .35) * gap < gap - PEEK_TIME ? 1 : 0; } else o.blink = (t + shift) % 4 > 3.86 ? 1 : 0;
+  if (n > 0 && !calm && part(beats(t, from, 4, 1.4) + shift / 4) * (4 - 2.6 * n) < .6) o.wig = Math.sin(t * 26) * (.03 + .12 * n);
   return o;
 };
 
@@ -279,7 +285,7 @@ const guess = e => {
       P.sfx('found'); bubble(e, 'Got one!'); say(left === 1 ? 'One more.' : `${left} more.`); return;
     }
   }
-  G.t += WRONG_TAP_COST; P.sfx('wrong_tap'); bubble(e, far < 190 ? 'Hot!' : far < 360 ? 'Warm' : 'Cold');
+  G.t += WRONG_TAP_COST; P.sfx('wrong_tap'); bubble(e, `${far < 190 ? 'Hot!' : far < 360 ? 'Warm' : 'Cold'} -${WRONG_TAP_COST} s`);
   if (G.type === 'runner' && far < 360) bolt(G.hides[0]);
 };
 const starsFor = (type, t) => t <= STARS[type][0] ? 3 : t <= STARS[type][1] ? 2 : 1;
@@ -294,7 +300,7 @@ const endSolo = (found, t) => {
   const z = ZOO.find(z => z.level > G.level), from = [...ZOO].reverse().find(z => z.level <= G.level).level, turn = G.level >= 3 && !P.get('hidden', false);
   later(() => { if (n === 3) P.sfx('win', .8);
     card(`Found in ${sec(t)}`, turn ? 'Think you can hide better than that?' : '', false, stars(n), z && bar((G.level + 1 - from) / (z.level - from), z.level - G.level === 1 ? 'New critter!' : `New critter in ${z.level - G.level - 1}`),
-      turn && btn('Your turn to hide', () => { advance(); startHide(); }, 'go'), btn('Next picture', next, turn ? '' : 'go')); });
+      turn && btn('Your turn to hide', z && z.level - G.level === 1 ? next : () => { advance(); startHide(); }, 'go'), btn('Next picture', next, turn ? '' : 'go')); });
 };
 const advance = () => { G.level++; G.attempt = 0; P.set('level', G.level); };
 const next = () => {
@@ -333,14 +339,14 @@ const startHide = async () => {
   $('clock').textContent = ''; setAim(true); P.play(true); placeTools();
 };
 const placeTools = () => {
-  say(G.strokes ? 'Moved? Check the colours again.' : 'Drag your critter to a sneaky spot.');
+  say(G.strokes ? 'Moved? Check the colours again.' : 'Drag your critter to a sneaky spot, then paint it.');
   const strip = el('div', 'strip'); if (!G.strokes) SCENES.forEach((s, i) => { const b = btn('', async () => { const sc = await wait(need(i)); if (sc) { G.h.sc = sc; G.h.scene = i; placeTools(); } }, 'thumb', { 'aria-label': s.name, 'aria-pressed': i === G.h.scene }); b.style.backgroundImage = `url(scenes/${s.id}_t.jpg)`; strip.append(b); });
   const at = $('tools').querySelector('.strip')?.scrollLeft || 0;
   tools(G.strokes ? row() : strip, row(known() > 1 && btn('Critter', () => { G.h.kind = (G.h.kind + 1) % known(); G.h.dirty = true; P.set('kind', G.h.kind); }), btn('Turn', () => { G.h.rot += Math.PI / 8; }), btn('Paint', startPaint, 'go')));
   strip.scrollLeft = at;
 };
 const startPaint = () => { closeCard(); G.token++; G.mode = 'paint'; setAim(); P.play(true); paintTools(); paintHelp(); };
-const paintHelp = () => say(!G.color ? 'Touch the picture to pick up a colour.' : !G.strokes ? 'Now rub it onto your critter.' : G.peek ? 'Touch to pick the colour behind the critter.' : 'Pick more colours. Match what is behind.');
+const paintHelp = () => say(!G.color ? 'Touch the picture to pick up a colour.' : !G.strokes ? 'Rub it onto your critter, or Fill paints it all.' : G.peek ? 'Touch to pick the colour behind the critter.' : 'Pick more colours. Match what is behind.');
 let meter, swatch;
 const newMeter = () => { const m = el('div', 'meter'); m.append(el('b'), el('span')); return m; };
 const setMeter = (m, part, text) => { m.firstChild.style.width = part * 100 + '%'; m.lastChild.textContent = text; };
@@ -506,8 +512,8 @@ addEventListener('paste', async e => { const t = e.clipboardData?.getData('text'
 const menu = () => {
   G.token++; G.running = false; G.friendly = false; $('clock').textContent = ''; say(''); tools(row());
   const d = P.get('daily', null), done = d && d.day === today(), item = (label, small, fn, cls) => { const b = btn(label, fn, cls); b.append(el('small', '', small)); return b; }, m = el('div', 'menu');
-  m.append(item('Play', `Picture ${G.level}`, () => { G.attempt = 0; solo(); }, 'go'), item('Daily hunt', done ? sec(d.times.reduce((a, b) => a + b, 0)) : 'New today', daily), item('Hide', 'Face the seekers', () => { G.duel = null; startHide(); }),
-    item('Duel', 'With a friend', () => { G.duel = null; G.friendly = true; startHide(); }), item('Critters', `${known()} of ${ZOO.length}`, zoo));
+  m.append(item('Play', `Picture ${G.level}`, () => { G.attempt = 0; solo(); }, 'go'), item('Daily hunt', done ? sec(d.times.reduce((a, b) => a + b, 0)) : 'New today', daily), item('Hide', 'Fool the seekers', () => { G.duel = null; startHide(); }),
+    item('Duel', 'Send a hide to a friend', () => { G.duel = null; G.friendly = true; startHide(); }), item('Critters', `${known()} of ${ZOO.length}`, zoo));
   const help = btn('How to hide', teach);
   const t = (kind, name) => btn(`${name} ${P.want[kind] ? 'on' : 'off'}`, () => { P.sound(kind, !P.want[kind]); muteIcon(); menu(); });
   card('Hidoodle', `${P.get('stars', 0)} stars`, true, m, row(t('sound', 'Sound'), t('music', 'Music'), help), !P.canLink() && btn('I have a code', askCode));
@@ -538,7 +544,8 @@ cv.addEventListener('pointerdown', e => {
   else if (G.mode === 'place') { const p = toScene(e), on = Math.hypot(p[0] - G.h.x, p[1] - G.h.y) < 130; drag = { id: e.pointerId, kind: 'move', dx: on ? G.h.x - p[0] : 0, dy: on ? G.h.y - p[1] : 0 }; moveTo(p); }
   else if (G.mode === 'paint') {
     const l = toLocal(G.h, ...toScene(e));
-    if (inside(G.h, l) && !G.peek) { if (!G.color) return paintHelp(); keep(); dab(G.h, l, l, BRUSH[G.size], G.color); drag = { id: e.pointerId, kind: 'paint', l }; P.sfx('paint_smear', .8); }
+    const r = BRUSH[G.size] / 2, near = G.color && [0, 1, 2, 3, 4, 5, 6, 7].some(i => inside(G.h, [l[0] + Math.cos(i * .785) * r, l[1] + Math.sin(i * .785) * r]));   // a stroke started just beside the body still paints
+    if ((inside(G.h, l) || near) && !G.peek) { if (!G.color) return paintHelp(); keep(); dab(G.h, l, l, BRUSH[G.size], G.color); drag = { id: e.pointerId, kind: 'paint', l }; P.sfx('paint_smear', .8); }
     else { drag = { id: e.pointerId, kind: 'pick' }; pick(e); }
   } else return;
   try { cv.setPointerCapture(e.pointerId); } catch { }

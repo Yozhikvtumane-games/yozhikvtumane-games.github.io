@@ -1,10 +1,12 @@
 @font-face{font-family:"Titan One";src:url(fonts/TitanOne.woff2) format("woff2");font-display:swap}
 @font-face{font-family:Nunito;src:url(fonts/Nunito.woff2) format("woff2");font-weight:200 1000;font-display:swap}
-:root{--sun:#ffc91f;--ink:#2b1650;--tomato:#d6341c;--cream:#fff6e2;--deep:#f0ac00;--mint:#8fd46a}
+:root{--sun:#ffc91f;--ink:#2b1650;--tomato:#d6341c;--cream:#fff6e2;--deep:#f0ac00;--mint:#8fd46a;
+  /* the CrazyGames SDK overwrites these four in its phone app, where env() is wrong */
+  --safe-area-inset-top:env(safe-area-inset-top,0px);--safe-area-inset-right:env(safe-area-inset-right,0px);--safe-area-inset-bottom:env(safe-area-inset-bottom,0px);--safe-area-inset-left:env(safe-area-inset-left,0px)}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--sun);color:var(--ink);font:700 16px/1.35 Nunito,"Trebuchet MS",sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-#app{height:100vh;height:100dvh;margin:auto;display:grid;position:relative;max-width:560px;grid:"head" auto "stage" minmax(0,1fr) "foot" auto / minmax(0,1fr)}
+body{margin:0;padding:var(--safe-area-inset-top) var(--safe-area-inset-right) var(--safe-area-inset-bottom) var(--safe-area-inset-left);background:var(--sun);color:var(--ink);font:700 16px/1.35 Nunito,"Trebuchet MS",sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#app{height:100vh;height:calc(100dvh - var(--safe-area-inset-top) - var(--safe-area-inset-bottom));margin:auto;display:grid;position:relative;max-width:560px;grid:"head" auto "stage" minmax(0,1fr) "foot" auto / minmax(0,1fr)}
 header{grid-area:head;display:flex;align-items:center;gap:10px;padding:8px 12px;min-height:56px}
 h1,h2,button,#clock,.big{font-family:"Titan One","Arial Rounded MT Bold","Trebuchet MS",sans-serif;font-weight:400}
 h1{font-size:25px;line-height:1;margin:0;flex:1}
@@ -15,7 +17,7 @@ h1{font-size:25px;line-height:1;margin:0;flex:1}
 .bub{position:absolute;transform:translate(-50%,-130%);background:var(--cream);padding:5px 12px;border-radius:14px;font-size:17px;pointer-events:none;animation:bub 1s forwards;white-space:nowrap}
 @keyframes bub{0%{opacity:0;margin-top:14px}15%,70%{opacity:1;margin-top:0}100%{opacity:0;margin-top:-12px}}
 #loupe{position:absolute;width:72px;height:72px;margin:-96px 0 0 -36px;border-radius:50%;border:5px solid var(--cream);box-shadow:0 3px 10px #2b165066;pointer-events:none}
-footer{grid-area:foot;padding:10px 14px max(12px,env(safe-area-inset-bottom));min-height:132px;display:flex;flex-direction:column;gap:10px;justify-content:center}
+footer{grid-area:foot;padding:10px 14px 12px;min-height:132px;display:flex;flex-direction:column;gap:10px;justify-content:center}
 #say{margin:0;text-align:center;font-size:17px;min-height:46px;display:grid;place-content:center;text-wrap:balance}
 #tools{display:flex;flex-direction:column;gap:8px}
 .row{display:flex;gap:8px;justify-content:center;align-items:center}
@@ -42,7 +44,7 @@ button:disabled{opacity:.45;cursor:default}
 .meter b{position:absolute;inset:0 auto 0 0;width:0;background:var(--mint);transition:width .2s}
 .meter.low b{background:var(--tomato)}
 .meter span{position:relative;font-size:16px;font-weight:900}
-#card{position:absolute;inset:0;display:grid;align-items:end;padding:14px 14px max(14px,env(safe-area-inset-bottom));z-index:5;pointer-events:none}
+#card{position:absolute;inset:0;display:grid;align-items:end;padding:14px;z-index:5;pointer-events:none}
 #card[hidden]{display:none}
 #card.full{background:var(--sun);align-items:center;justify-items:center;pointer-events:auto}
 #card>div{width:100%;background:var(--ink);color:var(--cream);border-radius:26px;padding:20px 18px;display:flex;flex-direction:column;gap:12px;text-align:center;pointer-events:auto;max-height:100%;overflow:auto;animation:up .28s ease-out}
