@@ -3,8 +3,8 @@
 // ---------- numbers to tune ----------
 const W = 900, H = 1200;                        // scene units
 const B = 168, PX = 336, GRID = 56;             // critter box in scene units, paint texture in pixels, cells of the packed body mask
-const LIMIT = { normal: 30, dark: 40, trio: 45, runner: 35, friend: 45 };
-const STARS = { normal: [7, 16], dark: [12, 24], trio: [16, 28], runner: [10, 20] };   // seconds for 3 and 2 stars
+const LIMIT = { normal: 30, dark: 40, trio: 45, runner: 35, chameleon: 45, friend: 45 };
+const STARS = { normal: [7, 16], dark: [12, 24], trio: [16, 28], runner: [10, 20], chameleon: [14, 26] };   // seconds for 3 and 2 stars
 const WRONG_TAP_COST = 2, BRUSH = [9, 18, 34];
 const HUNT = {
   time: 60, stars: [12, 25, 45], seekersAt: [0, 10, 22, 36], lens: 92, speed: 230, breath: 3.2, refill: 4.5, gasp: 1.2,
@@ -20,7 +20,20 @@ const CALM = 4;                                 // no critter opens its eyes in 
 const skillOf = level => Math.min(.92, .02 + (level - 1) * .09);
 const sizeOf = level => level <= 14 ? 1 : Math.max(.72, 1 - (level - 14) * .02);
 const SMART = { from: 6, places: 6 };             // from this picture bots try several places and keep the best one
-const typeOf = level => level < 5 ? 'normal' : level % 6 === 5 ? 'dark' : level >= 8 && level % 6 === 2 ? 'trio' : level >= 10 && level % 6 === 4 ? 'runner' : 'normal';
+// The critter book: every find colours a third of a grey picture, three finds save it. Pictures come back sooner at the start,
+// so that one is saved every three pictures: market at 6, reef at 9 ... the last two at 35 and 36. Never the same one twice in a row.
+// After 36 all 12 pictures in turn.
+const ORDER = [0, 1, 0, 2, 1, 0, 3, 2, 1, 4, 3, 2, 5, 4, 3, 6, 5, 4, 7, 6, 5, 8, 7, 6, 9, 8, 7, 10, 9, 8, 11, 10, 9, 11, 10, 11];
+const sceneOf = level => level <= ORDER.length ? ORDER[level - 1] : (level - ORDER.length - 1) % 12;
+// The chameleon runs from the first right tap, then takes the colours of its new place in patches. If nobody finds it, it moves by itself: a hint.
+const CHAM = { run: .9, seen: .3, paint: 4, first: 6, hint: 15, alike: 45, far: [280, 620], tries: 18 };   // seconds; seen: taps count again when the player has seen it run; the first chameleon (picture 10) takes longer; at most this % like the new place when it arrives; how far it runs
+// After 36 the 12 pictures come round three times in 36 pictures; each picture has its chameleon in one of the three rounds: every third picture, each picture once
+const late = level => { const q = (level - ORDER.length - 1) % 36; return q % 12 % 3 === (q / 12 | 0); };
+// 7: the runner. 10, 16, 22 ... 34: chameleons. After 36: a chameleon every third picture (37, 40, 43, 46, 50 ...), catch it in a saved picture for a gold frame.
+const typeOf = level => level > ORDER.length && late(level) ? 'chameleon' : level < 5 ? 'normal' : level % 6 === 5 ? 'dark' : level >= 8 && level % 6 === 2 ? 'trio'
+  : level === 7 || level > ORDER.length && level % 6 === 4 ? 'runner' : level >= 10 && level % 6 === 4 ? 'chameleon' : 'normal';
+const SETTLE = 300;                               // ms after a card opens or closes when a tap is still meant for what was there before
+const SNAP = 8;                                   // a critter in the book keeps its paint as 8x8 colours
 
 const P = window.Platform, ZOO = window.CRITTERS, SCENES = window.SCENES;
 const $ = id => document.getElementById(id);
@@ -97,6 +110,7 @@ const botHide = (sc, skill, seed, o = {}) => {
   let tries = 0; do { h.x = 100 + r() * (W - 200); h.y = 110 + r() * (H - 220); } while (++tries < 30 && (o.away || []).some(q => Math.hypot(q.x - h.x, q.y - h.y) < 260));
   h.kind = r() * Math.min(ZOO.length, o.kinds || ZOO.length) | 0; h.rot = upright() + (r() - .5) * 1.1; h.size = o.size || 1;
   if (o.first) { h.x = 450; h.y = 560; h.kind = 0; h.rot = upright(); }
+  if (o.at) Object.assign(h, o.at);                // a chameleon: the place is given, only the paint is new
   const noise = 34 * (1 - skill) + 1, jitter = 26 * (1 - skill), steps = (8 + skill * skill * 900) * (o.rough || 1) | 0, miss = () => (r() - .5) * 2 * noise, drift = o.smart && [miss(), miss(), miss()];
   const off = c => c.map((v, i) => clamp(v + (drift ? drift[i] : miss()), 0, 255));      // a smart bot mixes one slightly wrong colour, not a new one for every dab
   fill(h, o.first ? [246, 176, 198] : off(sample(sc, h.x, h.y, 14)));
@@ -213,9 +227,11 @@ const toScreen = (x, y) => turned ? [-y, x] : [x, y], fromScreen = (x, y) => tur
 const short = () => Math.min(cw, ch);
 const whole = () => ({ x: W / 2, y: H / 2, z: Math.max(short() / W, Math.max(cw, ch) / H) }), close = () => ({ x: G.h.x, y: G.h.y, z: short() / 290 });
 const near = () => {
-  const z = short() / W * 1.7, hx = (turned ? ch : cw) / 2 / z, hy = (turned ? cw : ch) / 2 / z;      // half of what fits on the canvas, in scene units
-  return { x: clamp(G.h.x, hx, W - hx), y: wide() ? clamp(G.h.y, hy, H - hy) : Math.max(hy, G.h.y + ch * (ch < 440 ? .32 : .24) / z), z };
+  const free = above(), z = Math.min(short() / W * 1.7, Math.max(short() / W, free / 250)), hx = (turned ? ch : cw) / 2 / z, hy = (turned ? cw : ch) / 2 / z;      // half of what fits on the canvas, in scene units
+  return { x: clamp(G.h.x, hx, W - hx), y: wide() ? clamp(G.h.y, hy, H - hy) : Math.max(hy, G.h.y + (ch / 2 - Math.min(ch * (ch < 440 ? .18 : .26), free / 2)) / z), z };
 };
+// how much of the picture a card at the bottom leaves free, in screen pixels: the critter is shown there
+const above = () => { const c = $('card'), b = c.firstElementChild; return wide() || c.hidden || c.className === 'full' || !b ? ch : c.offsetTop + b.offsetTop - $('stage').offsetTop - cv.offsetTop; };
 const setAim = jump => { if (!G.h) return; G.aim = G.mode === 'paint' ? close() : G.mode === 'reveal' || G.mode === 'done' ? near() : whole(); if (jump || calm) G.view = { ...G.aim }; };
 const fit = () => {
   const b = $('stage').getBoundingClientRect(), was = upright(); turned = wide() && b.width > b.height;
@@ -274,9 +290,41 @@ const step = dt => {
   for (const h of G.hides) {
     if (G.type === 'dark' && !h.found) breathe(h, dt);
     if (G.type === 'runner' && !h.ran && G.t > 12) bolt(h);
-    if (h.run) { const r = h.run; r.k = Math.min(1, r.k + dt / .9); const e = r.k * r.k * (3 - 2 * r.k); h.x = r.x0 + (r.x1 - r.x0) * e; h.y = r.y0 + (r.y1 - r.y0) * e; if (r.k === 1) h.run = null; }
+    if (G.type === 'chameleon' && !h.found && !h.moved && G.t > CHAM.hint) escape(h, false);
+    if (h.run) { const r = h.run; r.k = Math.min(1, r.k + dt / CHAM.run); const e = r.k * r.k * (3 - 2 * r.k); h.x = r.x0 + (r.x1 - r.x0) * e; h.y = r.y0 + (r.y1 - r.y0) * e; if (r.k === 1) h.run = null; }
+    else if (h.paintTo) repaint(h, dt);
   }
   if (left <= 0) finishSeek(false);
+};
+// ---------- the chameleon ----------
+// The new place: far enough to see the run, and the old paint must not fit there (at most CHAM.alike %), so that it shows when it arrives.
+const newSpot = h => {
+  const x0 = h.x, y0 = h.y, fit = []; let any = null;
+  for (let i = 0; i < CHAM.tries; i++) {
+    const x = 110 + Math.random() * (W - 220), y = 120 + Math.random() * (H - 240), d = Math.hypot(x - x0, y - y0); if (d < CHAM.far[0] || d > CHAM.far[1]) { i -= .8; continue; }
+    h.x = x; h.y = y; const s = hiddenScore(h); if (!any || s < any.s) any = { x, y, s }; if (s <= CHAM.alike) fit.push({ x, y, s });
+  }
+  h.x = x0; h.y = y0; return fit.length ? fit[Math.random() * fit.length | 0] : any;      // any place that does not fit, not the worst one: about 25% alike, like a quick bot
+};
+// patches of the new colour that grow from random places on the body
+const patches = h => { const a = ZOO[h.kind].alpha, out = []; for (let i = 0; out.length < 16 && i < 400; i++) { const x = 20 + Math.random() * (PX - 40) | 0, y = 20 + Math.random() * (PX - 40) | 0; if (a[y * PX + x] > 100) out.push({ x, y, s: Math.random() * .6, r: 45 + Math.random() * 75 }); } return out; };
+const escape = (h, tap) => {
+  if (tap) h.tapRan = true; h.moved = true;
+  const spot = newSpot(h), old = canvas(PX); old.getContext('2d').drawImage(h.paint, 0, 0);
+  const next = botHide(h.sc, G.skill ?? .5, Math.random() * 1e9 | 0, { at: { x: spot.x, y: spot.y, rot: h.rot, kind: h.kind }, size: h.size, smart: G.smart }).paint;
+  const mask = h.paintTo?.mask || canvas(PX);
+  h.paintTo = { old, next, mask, k: 0, time: G.kind === 'solo' && G.level === 10 ? CHAM.first : CHAM.paint, spots: patches(h), arrive: spot.s };
+  h.run = { x0: h.x, y0: h.y, x1: spot.x, y1: spot.y, k: 0 };
+  P.sfx('gasp'); say(tap ? 'A chameleon! Catch it before it blends in.' : 'Something moved. Look for colours that do not fit.');
+};
+const repaint = (h, dt) => {
+  const c = h.paintTo; c.k = Math.min(1, c.k + dt / c.time); const m = c.mask.getContext('2d');
+  m.globalCompositeOperation = 'source-over'; m.clearRect(0, 0, PX, PX); m.fillStyle = '#000';
+  for (const p of c.spots) { const g = clamp((c.k - p.s) / .4, 0, 1); if (g > 0) { m.beginPath(); m.arc(p.x, p.y, p.r * g * g * (3 - 2 * g), 0, 7); m.fill(); } }
+  if (c.k > .85) { m.globalAlpha = (c.k - .85) / .15; m.fillRect(0, 0, PX, PX); m.globalAlpha = 1; }      // the last gaps close
+  m.globalCompositeOperation = 'source-in'; m.drawImage(c.next, 0, 0);
+  const g = h.g; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'copy'; g.drawImage(c.old, 0, 0); g.globalCompositeOperation = 'source-over'; g.drawImage(c.mask, 0, 0); g.restore(); h.dirty = true;
+  if (c.k === 1) { h.paintTo = null; if (G.mode === 'seek' && !h.found) say('It blended in. Find it again!'); }
 };
 const bolt = h => { if (h.ran) return; h.ran = true; let x, y; do { x = 110 + Math.random() * (W - 220); y = 120 + Math.random() * (H - 240); } while (Math.hypot(x - h.x, y - h.y) < 380); h.run = { x0: h.x, y0: h.y, x1: x, y1: y, k: 0 }; say('It ran! Now the paint is wrong.'); P.sfx('gasp', .7); };
 
@@ -285,12 +333,14 @@ const say = t => { $('say').textContent = t; };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const btn = (label, fn, cls = '', attr = {}) => { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; for (const k in attr) b.setAttribute(k, attr[k]); return b; };
 const row = (...els) => { const r = el('div', 'row'); r.append(...els.filter(Boolean)); return r; };
+const picks = (...els) => { const r = row(...els); r.className = 'picks'; return r; };      // the buttons of the found card: side by side on a phone, one under another on a wide screen
 const tools = (...rows) => $('tools').replaceChildren(...rows);
-const closeCard = () => { $('card').hidden = true; $('card').replaceChildren(); };
+let changed = -1e9;                              // when a card last opened or closed
+const closeCard = () => { changed = performance.now(); $('card').hidden = true; $('card').replaceChildren(); };
 const card = (title, text, full, ...els) => {
   const box = el('div'), keep = s => s.replace(/(\d) s\b/g, '$1\u00a0s');      // "12.0 s" stays on one line
   box.append(el('h2', '', keep(title))); if (text) box.append(el('p', '', keep(text))); box.append(...els.filter(Boolean));
-  $('card').className = full ? 'full' : ''; $('card').replaceChildren(box); $('card').hidden = false; P.play(false);
+  $('card').className = full ? 'full' : ''; $('card').replaceChildren(box); $('card').hidden = false; P.play(false); changed = performance.now(); setAim();
 };
 const later = (fn, ms = 1050) => { const id = G.token; setTimeout(() => { if (id === G.token) fn(); }, calm && ms < 1500 ? 100 : ms); };   // dropped if the player has moved on
 const bubble = (e, text) => { const s = $('stage').getBoundingClientRect(), b = el('div', 'bub', text); b.style.left = clamp(e.clientX - s.left, 60, s.width - 60) + 'px'; b.style.top = Math.max(50, e.clientY - s.top) + 'px'; $('stage').append(b); setTimeout(() => b.remove(), 1000); };
@@ -307,37 +357,96 @@ const toCritter = level => {
 };
 const known = () => ZOO.filter(z => z.level <= G.level).length;
 
+// ---------- critter book: saved as {sceneId: [{k: kind, p: paint}, ...]}, one entry a find, at most 3 ----------
+const bookOf = () => { const b = P.get('book', null); return b && typeof b === 'object' && !Array.isArray(b) ? b : {}; };
+const thirds = (b, i) => { const v = b[SCENES[i].id]; return Array.isArray(v) ? v.slice(0, 3) : []; };
+const savedIn = b => SCENES.filter((_, i) => thirds(b, i).length > 2).length;
+const goldOf = () => { const g = P.get('gold', null); return g && typeof g === 'object' && !Array.isArray(g) ? g : {}; };      // {sceneId: 1}: a chameleon caught in a saved picture
+// the paint of a found critter, averaged over its body in 8x8 cells
+const snap = h => {
+  const d = h.g.getImageData(0, 0, PX, PX).data, a = ZOO[h.kind].alpha, n = PX / SNAP, sums = [], all = [0, 0, 0, 0];
+  for (let cy = 0; cy < SNAP; cy++) for (let cx = 0; cx < SNAP; cx++) {
+    const s = [0, 0, 0, 0];
+    for (let y = cy * n; y < (cy + 1) * n; y += 2) for (let x = cx * n; x < (cx + 1) * n; x += 2) { const o = y * PX + x, w = a[o] / 255; for (let c = 0; c < 3; c++) s[c] += d[o * 4 + c] * w; s[3] += w; }
+    sums.push(s); for (let c = 0; c < 4; c++) all[c] += s[c];
+  }
+  const out = sums.flatMap(s => { const k = s[3] > 1 ? s : all; return [0, 1, 2].map(c => Math.round(k[c] / Math.max(1e-6, k[3]))); });
+  return btoa(String.fromCharCode(...out));
+};
+const unsnap = (h, p) => {
+  try { const b = atob(p); if (b.length !== SNAP * SNAP * 3) return;
+    const k = canvas(SNAP), g = k.getContext('2d'), im = g.createImageData(SNAP, SNAP);
+    for (let i = 0; i < SNAP * SNAP; i++) { for (let c = 0; c < 3; c++) im.data[i * 4 + c] = b.charCodeAt(i * 3 + c); im.data[i * 4 + 3] = 255; }
+    g.putImageData(im, 0, 0); h.g.save(); h.g.setTransform(1, 0, 0, 1, 0, 0); h.g.imageSmoothingQuality = 'high'; h.g.drawImage(k, 0, 0, PX, PX); h.g.restore(); h.dirty = true;
+  } catch { }
+};
+const bookCritter = e => { const k = canvas(140), g = k.getContext('2d'), h = newHide({ i: 0 }, B / 2, B / 2); h.kind = e.k; unsnap(h, e.p); g.scale(140 / B, 140 / B); drawCritter(g, h, { smile: 1 }); return k; };
+// one picture of the book: grey, a coloured third for each find, and in each third the critter found there, in the paint it hid with
+const page = (i, list, o = {}) => {
+  const d = el('div', 'page' + (list.length > 2 ? ' saved' : '')), grey = el('i', 'grey'), col = el('i', 'col'), part = n => `inset(0 ${100 - n * 100 / 3}% 0 0)`;
+  grey.style.backgroundImage = col.style.backgroundImage = `url(scenes/${SCENES[i].id}_b.jpg)`;
+  col.style.clipPath = part(o.from ?? list.length); d.append(grey, col);
+  if (o.from != null && o.from !== list.length) requestAnimationFrame(() => requestAnimationFrame(() => { col.style.clipPath = part(list.length); }));      // the new third fills with colour
+  list.forEach((e, n) => { if (!ZOO[e?.k]) return; const k = bookCritter(e); k.className = 'c' + n + (n === o.from ? ' hop' : ''); d.append(k); });
+  if (o.gold) d.classList.add('gold');
+  d.setAttribute('role', 'img'); d.setAttribute('aria-label', `${SCENES[i].name}: ${list.length} of 3${o.gold ? ', gold frame' : ''}`); d.dataset.n = list.length; return d;
+};
+// a find in the book; nothing when the picture is saved already
+const addFind = h => {
+  const b = bookOf(), i = h.scene, id = SCENES[i].id, had = thirds(b, i);
+  if (had.length > 2) return { i, had, list: had };
+  const list = [...had, { k: h.kind, p: snap(h) }]; P.set('book', { ...b, [id]: list }); return { i, had, list };
+};
+// Saves from before the book: every picture played in the old round of 12 counts as a find, without its critter.
+// Done once for each store (the flag bookFrom is never brought over from a visit without the CrazyGames SDK), and again whenever the book is empty
+// past picture 1: an old save first opened without the SDK must not end up with an empty book. Merged like two saves: the longer list wins.
+const oldBook = () => {
+  const has = bookOf(); if (P.get('bookFrom', null) != null && (G.level < 2 || Object.values(has).some(v => Array.isArray(v) && v.length))) return;
+  const b = {}; for (let L = 1; L < G.level; L++) { const id = SCENES[(L - 1) % SCENES.length].id; if ((b[id] ||= []).length < 3) b[id].push({}); }
+  P.set('book', P.merge('book', has, b)); P.set('bookFrom', G.level);
+};
+const book = () => {
+  G.token++; G.running = false; $('clock').textContent = ''; say(''); tools(row());
+  const b = bookOf(), gold = goldOf(), grid = el('div', 'book'), n = SCENES.filter(s => gold[s.id]).length; SCENES.forEach((s, i) => grid.append(page(i, thirds(b, i), { gold: gold[s.id] })));
+  const pair = el('div', 'pair'); pair.append(btn('Keep looking', () => { G.attempt = 0; solo(); }, 'go'), btn('Back', menu));
+  card('Critter book', `${savedIn(b)} of ${SCENES.length} pictures saved${n ? `, ${n} with a gold frame` : ''}`, true, grid, pair);
+};
+
 // ---------- seek ----------
 const LINES = { 1: 'Someone is hiding in here. Tap them.', 2: 'This one uses paint. Look for the eyes.', 3: 'Eyes shut now. Wait for a peek.', 4: 'Wrong taps cost 2 seconds.' };
-const HOW = { dark: 'Drag the torch. In its light they hold their breath, then gasp!', trio: 'Three of them this time.', runner: 'This one runs when it panics.' };
+const HOW = { chameleon: 'A chameleon is in here. Find it, then catch it!', dark: 'Drag the torch. In its light they hold their breath, then gasp!', trio: 'Three of them this time.', runner: 'This one runs when it panics.' };
 const seek = (hides, kind, type = 'normal', limit = LIMIT[type], every = 5) => {
   closeCard(); G.token++;
   Object.assign(G, { mode: 'seek', hides, h: hides[0], kind, type, t: 0, limit, nervous: limit * .5, every, running: true, rev: 0, peek: false, lost: 0, light: { x: W / 2, y: H / 2, k: matchMedia('(pointer:coarse)').matches ? DARK.touch : 1 } });
-  hides.forEach((h, i) => { h.found = h.ran = false; h.run = null; h.air = 1; h.gasp = 0; h.shift = i * 1.9; });
+  hides.forEach((h, i) => { h.found = h.ran = h.moved = h.tapRan = false; h.run = h.paintTo = null; h.air = 1; h.gasp = 0; h.shift = i * 1.9; });
   setAim(true); P.play(true);
   say(kind === 'solo' ? LINES[G.level] || HOW[type] || `Picture ${G.level}` : kind === 'daily' ? `Daily hunt, ${G.daily.times.length + 1} of 3. ${HOW[type] || ''}` : 'A critter is hiding in here. Tap it.');
   if (kind !== 'solo') return tools(row());
-  const n = P.get('stars', 0), side = el('div', 'side'); if (n) side.append(el('p', '', `${n} star${n > 1 ? 's' : ''}`));      // only where the picture leaves an empty panel beside it
+  const n = thirds(bookOf(), G.h.scene).length, side = el('div', 'side'); if (G.level > 1) side.append(el('p', '', n > 2 ? `${SCENES[G.h.scene].name}: saved` : `${SCENES[G.h.scene].name}: ${n} of 3 in your book`));      // only where the picture leaves an empty panel beside it
   if (G.level < 4) return tools(side);
   const to = toCritter(G.level); if (to) side.append(to); side.append(row(btn('Daily hunt', daily)));
   tools(side, row(btn('Hide your own', startHide)));
 };
-const wait = async p => { const id = ++G.token; G.running = false; say('Rolling out the clay'); try { const v = await p; return id === G.token ? v : null; } catch { if (id === G.token) card('No connection', 'The picture did not load.', false, btn('Try again', menu, 'go')); return null; } };
+// again: what Try again does when the file did not come
+const wait = async (p, again) => { const id = ++G.token; G.running = false; say('Rolling out the clay'); try { const v = await p; return id === G.token ? v : null; } catch { if (id === G.token) card('No connection', 'The picture did not load.', false, btn('Try again', again, 'go')); return null; } };
 const bots = (sc, type, skill, seed, size, kinds, hide = botHide) => { const a = []; for (let i = 0; i < (type === 'trio' ? 3 : 1); i++) a.push(hide(sc, skill, seed + i * 101, { away: a, size, kinds })); return a; };
 const solo = async () => {
-  G.duel = null; G.moved = false; closeCard(); const L = G.level, type = typeOf(L), sc = await wait(need((L - 1) % SCENES.length)); if (!sc) return;
+  G.duel = null; G.moved = false; closeCard(); const L = G.level, type = typeOf(L), sc = await wait(need(sceneOf(L)), solo); if (!sc) return;
   const step = L < SMART.from ? L : Math.max(SMART.from - 1, Math.min(L, 11) - (G.attempt || 0));      // not found: the next try is one step easier; 11 is where skillOf stops growing
   const seed = L * 7919 + 13 + (G.attempt || 0) * 577;
+  G.skill = skillOf(step); G.smart = step >= SMART.from;      // a chameleon paints its new place as well as the bots of this picture
   seek(L === 1 ? [botHide(sc, 0, seed, { first: true })] : bots(sc, type, skillOf(step), seed, sizeOf(L), Math.max(2, known()), step < SMART.from ? botHide : smartHide), 'solo', type, LIMIT[type], L < 3 ? 0 : Math.min(6, 1.2 + L * .4));
-  need(L % SCENES.length).catch(() => { });      // the next picture loads while this one is played
+  need(sceneOf(L + 1)).catch(() => { });      // the next picture loads while this one is played
 };
 const guess = e => {
+  if (G.hides.some(h => h.tapRan && h.run && h.run.k * CHAM.run < CHAM.seen)) return;      // the second half of a double tap: neither a catch nor a miss
   const p = toScene(e), slack = 14 / G.view.z; let far = 1e9;
   for (const h of G.hides) {
     if (h.found) continue;
     const l = toLocal(h, ...p), s = slack / h.size; far = Math.min(far, Math.hypot(h.x - p[0], h.y - p[1]));
     if (inside(h, l) || [0, 1, 2, 3, 4, 5, 6, 7].some(i => inside(h, [l[0] + Math.cos(i * .785) * s, l[1] + Math.sin(i * .785) * s]))) {
-      h.found = true; h.run = null; const left = G.hides.filter(q => !q.found).length;
+      if (G.type === 'chameleon' && !h.tapRan) { escape(h, true); bubble(e, 'Eek!'); return; }      // the first right tap: it runs
+      h.found = true; h.run = h.paintTo = null; const left = G.hides.filter(q => !q.found).length;
       if (!left) { G.h = h; return finishSeek(true); }
       P.sfx('found'); bubble(e, 'Got one!'); say(left === 1 ? 'One more.' : `${left} more.`); return;
     }
@@ -348,19 +457,26 @@ const guess = e => {
 const starsFor = (type, t) => t <= STARS[type][0] ? 3 : t <= STARS[type][1] ? 2 : 1;
 const finishSeek = found => {
   G.running = false; if (!found) G.h = G.hides.find(h => !h.found) || G.h;
-  G.h.run = null; G.mode = 'reveal'; G.rev = 0; G.token++; setAim(); $('clock').textContent = ''; say(''); tools(row()); P.sfx(found ? 'found' : 'lost'); P.play(false);
+  G.h.run = G.h.paintTo = null; G.mode = 'reveal'; G.rev = 0; G.token++; setAim(); $('clock').textContent = ''; say(''); tools(row()); P.sfx(found ? 'found' : 'lost'); P.play(false);
   const t = Math.min(G.t, G.limit); ({ solo: endSolo, daily: endDaily, duel: endDuel, pass: endPass })[G.kind](found, t);
 };
 const endSolo = (found, t) => {
-  if (!found) { G.attempt = (G.attempt || 0) + 1; return later(() => card('You looked right past me', G.type === 'dark' ? 'Keep the torch on one place for a moment. Out of breath, they open their eyes.' : 'Watch for a peek. They cannot keep their eyes shut for long.', false, btn('Try again', solo, 'go'), btn('Skip this one', next))); }
+  if (!found) { G.attempt = (G.attempt || 0) + 1; return later(() => card('You looked right past me', G.type === 'chameleon' ? 'After it runs, look for colours that do not fit the picture.' : G.type === 'dark' ? 'Keep the torch on one place for a moment. Out of breath, they open their eyes.' : 'Watch for a peek. They cannot keep their eyes shut for long.', false, btn('Try again', solo, 'go'), btn('Skip this one', next))); }
   const n = starsFor(G.type, t); P.set('stars', P.get('stars', 0) + n);
   const L = G.level, z = ZOO.find(z => z.level > L), from = [...ZOO].reverse().find(z => z.level <= L).level, turn = L >= 3 && !P.get('hidden', false);
   const offer = L >= 6 && !turn && z?.level !== L + 1 && !dailyNow() && P.get('offered', '') !== today();      // the daily hunt is offered once a day, and never in the way of a new critter
+  const f = addFind(G.h), saved = f.had.length === 2, id = SCENES[f.i].id, gold = G.type === 'chameleon' && f.list.length > 2 && !goldOf()[id];      // the book first: leaving from the card keeps the find
+  if (gold) P.set('gold', { ...goldOf(), [id]: 1 });
   advance(); G.moved = true;                      // saved now: leaving from this card does not repeat the picture
-  later(() => { if (n === 3) P.sfx('win', .8);
+  later(() => { if (n === 3 || saved || gold) P.sfx('win', .8); if (saved || gold) P.happy();
     if (offer) P.set('offered', today());
-    card(`Found in ${sec(t)}`, turn ? 'Think you can hide better than that?' : offer ? 'The daily hunt is on: three pictures, the same for everyone.' : '', false, stars(n), z && bar((L + 1 - from) / (z.level - from), z.level - L === 1 ? 'New critter!' : `New critter in ${z.level - L - 1}`),
-      turn && btn('Your turn to hide', z && z.level - L === 1 ? next : () => { G.moved = false; startHide(); }, 'go'), btn('Next picture', next, turn ? '' : 'go'), offer && btn('Daily hunt', daily)); });
+    const pic = page(f.i, f.list, { from: f.had.length, gold: goldOf()[id] }), name = SCENES[f.i].name, all = savedIn(bookOf()), left = 3 - f.list.length;
+    if (saved && !calm) { pic.classList.add('dance'); setTimeout(() => pic.classList.remove('dance'), 2000); }
+    const line = gold ? `You caught the chameleon: a gold frame for ${name}!` : saved ? all === SCENES.length ? `${name} saved! All ${all} pictures are back in colour.` : `${name} saved! ${all} of ${SCENES.length} in your critter book.`
+      : f.had.length > 2 ? `${name} is saved already. ${all} of ${SCENES.length} in your critter book.` : `${name}: ${f.list.length} of 3. ${left === 1 ? 'One more' : 'Two more'} and the picture is saved.`;
+    card(`Found in ${sec(t)}`, '', false, stars(n), pic, el('p', '', line), (turn || offer) && el('p', 'more', turn ? 'Think you can hide better than that?' : 'The daily hunt is on: three pictures, the same for everyone.'),
+      z && bar((L + 1 - from) / (z.level - from), z.level - L === 1 ? 'New critter!' : `New critter in ${z.level - L - 1}`),
+      picks(turn && btn('Your turn to hide', z && z.level - L === 1 ? next : () => { G.moved = false; startHide(); }, 'go'), btn('Next picture', next, turn ? '' : 'go'), offer && btn('Daily hunt', daily))); });
 };
 const advance = () => { if (G.moved) { G.moved = false; return; } G.level++; G.attempt = 0; P.set('level', G.level); };
 const next = () => {
@@ -384,12 +500,12 @@ const daily = () => {
 const dots = found => { const e = el('div', 'dots', DAILY.map((_, i) => i >= found.length ? '\u{26AA}' : found[i] ? '\u{1F7E2}' : '\u{1F534}').join('')); e.setAttribute('aria-hidden', 'true'); return e; };      // one circle a picture
 const dailyScene = () => need((dayNumber(G.daily.day) * 5 + G.daily.times.length * 4 + 1) % SCENES.length);
 const dailyStart = async () => {
-  closeCard(); const sc = await wait(dailyScene()); if (!sc) return;
+  closeCard(); const sc = await wait(dailyScene(), dailyStart); if (!sc) return;
   Object.assign(G, { mode: 'cover', h: newHide(sc), hides: [] }); setAim(true); $('clock').textContent = ''; say(''); tools(row()); const run = G.daily.streak;
   card('Daily hunt', 'Three pictures, the same for everyone today. New ones come tomorrow.', false, dots([]), el('p', '', run > 1 ? `Finish all three: that makes ${run} days in a row.` : 'Come back every day and your row of days grows.'), btn('Start', dailyRound, 'go'));
 };
 const dailyRound = async () => {
-  closeCard(); const i = G.daily.times.length, n = dayNumber(G.daily.day), sc = await wait(dailyScene()); if (!sc) return;
+  closeCard(); const i = G.daily.times.length, n = dayNumber(G.daily.day), sc = await wait(dailyScene(), dailyRound); if (!sc) return;
   seek(bots(sc, DAILY[i][0], DAILY[i][1], n * 31 + i * 7 + 5, 1, ZOO.length), 'daily', DAILY[i][0]);
 };
 const endDaily = (found, t) => {
@@ -408,14 +524,15 @@ const dailyCard = (d, full) => {
 
 // ---------- hide ----------
 const startHide = async () => {
-  P.room(null); closeCard(); const sc = await wait(need(((G.h ? G.h.scene : 0) + 1) % SCENES.length)); if (!sc) return;
+  P.room(null); closeCard(); const sc = await wait(need(((G.h ? G.h.scene : 0) + 1) % SCENES.length), startHide); if (!sc) return;
   const h = newHide(sc); h.kind = G.kindWanted ?? Math.min(known() - 1, P.get('kind', 0)); G.kindWanted = null; h.rot = upright();
   Object.assign(G, { mode: 'place', h, hides: [h], running: false, peek: false, undo: [], color: null, size: 2, strokes: 0 });      // the large brush: with it Fill and 12 touches are enough for about 60%
-  $('clock').textContent = ''; setAim(true); P.play(true); placeTools();
+  $('clock').textContent = ''; setAim(true); P.play(true); placeTools(); changed = performance.now();
 };
+const changeScene = async i => { const sc = await wait(need(i), () => { closeCard(); changeScene(i); }); if (sc) { G.h.sc = sc; G.h.scene = i; placeTools(); } };
 const placeTools = () => {
   say(G.strokes ? 'Moved? Check the colours again.' : 'Drag your critter to a sneaky spot, then paint it.');
-  const strip = el('div', 'strip'); if (!G.strokes) SCENES.forEach((s, i) => { const b = btn('', async () => { const sc = await wait(need(i)); if (sc) { G.h.sc = sc; G.h.scene = i; placeTools(); } }, 'thumb', { 'aria-label': s.name, 'aria-pressed': i === G.h.scene }); b.style.backgroundImage = `url(scenes/${s.id}_t.jpg)`; strip.append(b); });
+  const strip = el('div', 'strip'); if (!G.strokes) SCENES.forEach((s, i) => { const b = btn('', () => changeScene(i), 'thumb', { 'aria-label': s.name, 'aria-pressed': i === G.h.scene }); b.style.backgroundImage = `url(scenes/${s.id}_t.jpg)`; strip.append(b); });
   const at = $('tools').querySelector('.strip')?.scrollLeft || 0;
   tools(G.strokes ? row() : strip, row(known() > 1 && btn('Critter', () => { G.h.kind = (G.h.kind + 1) % known(); G.h.dirty = true; P.set('kind', G.h.kind); }), btn('Turn', () => { G.h.rot += Math.PI / 8; }), btn('Paint', startPaint, 'go')));
   strip.scrollLeft = at;
@@ -480,7 +597,7 @@ const lessonOver = () => {
   const after = G.lesson.after; P.set('taught', true); G.running = false; G.token++; G.hold = false; say(''); tools(row());
   card('You know the trick', 'Better paint fills the ring slower. Last 45 seconds for three stars.', false, btn(after === hunt ? 'Start the hunt' : 'Hide your own', after, 'go'), btn('Show me again', () => lesson(after)));
 };
-const teach = async () => { closeCard(); const sc = await wait(need(G.h ? G.h.scene : 0)); if (!sc) return; const h = botHide(sc, .8, 44, { kinds: known() }); Object.assign(G, { h, hides: [h], duel: null }); setAim(true); lesson(startHide); };
+const teach = async () => { closeCard(); const sc = await wait(need(G.h ? G.h.scene : 0), teach); if (!sc) return; const h = botHide(sc, .8, 44, { kinds: known() }); Object.assign(G, { h, hides: [h], duel: null }); setAim(true); lesson(startHide); };
 // roam: sweep the picture, always to the place nobody has looked at for longest. come: walk up to something suspicious.
 // feel: grope around it, slower and closer, until sure or bored. A seeker remembers the place, checks it again later and calls others.
 const CELL = 150, between = ([a, b]) => a + Math.random() * (b - a);
@@ -602,26 +719,28 @@ const askCode = () => {
 addEventListener('paste', async e => { const t = e.clipboardData?.getData('text') || ''; if (!CODE.find(t)) return; try { const h = await decode(t); receive(h); } catch { } });
 
 // ---------- menu ----------
-const menu = () => {
+const BROKEN = 'This link is broken. Ask for a new one.';
+const menu = note => {
   G.token++; G.running = false; G.friendly = false; $('clock').textContent = ''; say(''); tools(row());
   const d = dailyNow(), n = d ? d.times.length : 0, item = (label, small, fn, cls) => { const b = btn(label, fn, cls); b.append(el('small', '', small)); return b; }, m = el('div', 'menu');
   m.append(item('Play', `Picture ${G.level}`, () => { G.attempt = 0; solo(); }, 'go'), item('Daily hunt', n > 2 ? `${foundIn(d).filter(Boolean).length} of 3 found` : n ? `Go on: ${n} of 3 done` : 'New today', daily), item('Hide', 'Fool the seekers', () => { G.duel = null; startHide(); }),
     item('Duel', 'Send a hide to a friend', duelRules), item('Critters', `${known()} of ${ZOO.length}`, zoo));
+  m.children[0].after(item('Critter book', `${savedIn(bookOf())} of ${SCENES.length} saved`, book));
   const help = btn('How to play', () => howTo());
-  const t = (kind, name) => btn(`${name} ${P.want[kind] ? 'on' : 'off'}`, () => { P.sound(kind, !P.want[kind]); muteIcon(); menu(); });
+  const t = (kind, name) => btn(`${name} ${P.want[kind] ? 'on' : 'off'}`, () => { P.sound(kind, !P.want[kind]); muteIcon(); menu(); changed = -1e9; });      // the same buttons in the same places: they answer at once
   const extra = el('div', 'extra'); extra.append(row(t('sound', 'Sound'), t('music', 'Music')), help);
-  card('Hidoodle', `${P.get('stars', 0)} stars`, true, m, extra, !P.canLink() && btn('I have a code', askCode));
+  card('Hidoodle', note === BROKEN ? BROKEN : '', true, m, extra, !P.canLink() && btn('I have a code', askCode));
   const gang = el('figure'); for (let i = 0; i < known(); i++) gang.append(portrait(i)); $('card').prepend(gang);
 };
 // how to play: a tab for each part of the game, so that all of them are seen at once
 const HELP = [
-  ['Search', 'Find the critter', ['Someone is painted into the picture. Tap them before the time is up.', 'Eyes shut? Wait for a peek.', 'A wrong tap costs 2 seconds and says cold, warm or hot.', 'In the dark, keep the torch on them until they gasp.'], 'Play', () => solo()],
+  ['Search', 'Find the critter', ['Someone is painted into the picture. Tap them before the time is up.', 'Each find brings back the colour of a third of the picture: three save it in your critter book.','Eyes shut? Wait for a peek.', 'A wrong tap costs 2 seconds and says cold, warm or hot.', 'In the dark, keep the torch on them until they gasp.'], 'Play', () => solo()],
   ['Hide', 'Hide your own', ['Pick a spot and paint your critter like the picture behind it.', 'Seekers come with magnifying glasses. Open eyes in a glass: caught.', 'Hold anywhere to keep the eyes shut, let go to breathe.'], 'Try it with a seeker', () => teach()],
   ['Duel', 'Duel with a friend', DUEL, 'Hide my critter', startDuel],
   ['Daily', 'Daily hunt', ['Three pictures a day, the same for everyone.', 'A circle for each picture: green found, red missed.', 'Finish all three every day and your row of days grows.'], 'Daily hunt', () => daily()],
 ];
 const howTo = (n = 0) => {
-  const [, title, lines, label, go] = HELP[n], tabs = el('div', 'row tabs'); HELP.forEach(([name], i) => tabs.append(btn(name, () => howTo(i), '', { 'aria-pressed': i === n })));
+  const [, title, lines, label, go] = HELP[n], tabs = el('div', 'row tabs'); HELP.forEach(([name], i) => tabs.append(btn(name, () => { howTo(i); changed = -1e9; }, '', { 'aria-pressed': i === n })));
   const pair = el('div', 'pair'); pair.append(btn(label, go, 'go'), btn('Back', menu)); card(title, '', true, steps(lines), pair); $('card').querySelector('h2').before(tabs);
 };
 const zoo = () => {
@@ -633,6 +752,10 @@ $('home').onclick = menu;
 $('mute').onclick = () => { const on = !P.want.sound && !P.want.music; P.sound('sound', on); P.sound('music', on); muteIcon(); };
 document.addEventListener('click', e => { if (e.target.closest('button')) P.sfx('ui_tap'); });
 for (const n of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(n, P.unlock, { capture: true });   // a finger counts as a user action only when it lifts
+// The second half of a double tap: the finger went down before the player could see the new card or picture. Keys have no finger (detail 0).
+let early = false;
+addEventListener('pointerdown', () => { early = performance.now() - changed < SETTLE; }, { capture: true });
+addEventListener('click', e => { if (e.detail && (early || performance.now() - changed < SETTLE) && e.target.closest?.('button,a.button')) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true });
 
 // ---------- pointer ----------
 let drag = null, loupe = null;
@@ -648,8 +771,8 @@ const light = e => {                             // a finger hides what is under
 };
 const moveTo = p => { G.h.x = clamp(p[0] + drag.dx, 50, W - 50); G.h.y = clamp(p[1] + drag.dy, 50, H - 50); };
 cv.addEventListener('pointerdown', e => {
-  if (drag || !$('card').hidden || !G.h) return;
-  if (G.mode === 'seek' && G.running) { if (G.type !== 'dark') return guess(e); drag = { id: e.pointerId, kind: 'light', x: e.clientX, y: e.clientY, t: performance.now(), at: e }; }
+  if (drag || !$('card').hidden || !G.h || early && !(G.mode === 'seek' && G.type === 'dark')) return;      // too early: only the torch follows the finger
+  if (G.mode === 'seek' && G.running) { if (G.type !== 'dark') return guess(e); drag = { id: e.pointerId, kind: 'light', x: e.clientX, y: e.clientY, t: performance.now(), at: e, early }; }
   else if (G.mode === 'place') { const p = toScene(e), on = Math.hypot(p[0] - G.h.x, p[1] - G.h.y) < 130; drag = { id: e.pointerId, kind: 'move', dx: on ? G.h.x - p[0] : 0, dy: on ? G.h.y - p[1] : 0 }; moveTo(p); }
   else if (G.mode === 'paint') {
     const l = toLocal(G.h, ...toScene(e));
@@ -671,7 +794,7 @@ const up = e => {
   if (!drag || e.pointerId !== drag.id) return; const d = drag; drag = null;
   if (d.kind === 'paint' && G.mode === 'paint') stroked();
   if (d.kind === 'pick') { loupe?.remove(); loupe = null; if (G.mode === 'paint') paintHelp(); }
-  if (d.kind === 'light' && e.type === 'pointerup' && G.running && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 12 && performance.now() - d.t < 400) guess(e);
+  if (d.kind === 'light' && !d.early && e.type === 'pointerup' && G.running && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 12 && performance.now() - d.t < 400) guess(e);
 };
 cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });   // no scrolling, no iOS magnifier, and no tap lost right after a drag
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('contextmenu', e => e.preventDefault());
@@ -685,12 +808,13 @@ document.addEventListener('visibilitychange', () => { before = performance.now()
 new ResizeObserver(fit).observe($('stage'));
 (async () => {
   try { await Promise.all([P.init(), loadArt(), need(0), document.fonts?.load('20px "Titan One"').catch(() => { })]); } catch (e) { console.error(e); return say('The game did not load. Reload the page.'); }
-  P.loadSound(); P.preload(); muteIcon(); G.level = Math.max(1, P.get('level', 1) | 0); fit(); requestAnimationFrame(frame);
-  const arrive = async text => { try { receive(await decode(text)); return true; } catch { return false; } };
-  P.onInvite(arrive); const code = P.invited(); if (code && await arrive(code)) return;
-  if (G.level === 1) return solo();
-  const sc = await wait(need((G.level - 1) % SCENES.length)); if (sc) { G.h = newHide(sc); G.hides = []; G.mode = 'cover'; setAim(true); } menu();
+  P.loadSound(); P.preload(); muteIcon(); G.level = Math.max(1, P.get('level', 1) | 0); oldBook(); fit(); requestAnimationFrame(frame);
+  const broken = text => { try { return !SCENES[CODE.unpack(text, ZOO.map(z => z.coarse)).scene]; } catch { return true; } };
+  const arrive = async text => { if (broken(text)) return menu(BROKEN); closeCard(); const h = await wait(decode(text), () => arrive(text)); if (h) receive(h); };
+  P.onInvite(arrive); const code = P.invited(), cut = code && broken(code); if (code && !cut) return arrive(code);
+  if (G.level === 1 && !cut) return solo();
+  const sc = await wait(need(sceneOf(G.level))); if (sc) { G.h = newHide(sc); G.hides = []; G.mode = 'cover'; setAim(true); } menu(cut && BROKEN);
 })();
 
-window.hidoodle = { G, P, need, botHide, smartHide, bots, hiddenScore, encode, decode, receive, seek, solo, next, menu, hunt, face, lesson, step, daily, send, startPaint, nerves, inTheDark, howTo, DARK, CALM, typeOf, skillOf, sizeOf, newHide, toWorld, toPage, upright, sample, drawCritter, drawSeeker, fill, W, H, HUNT };   // for tests
+window.hidoodle = { G, P, need, typeOf, CHAM, goldOf, escape, ORDER, sceneOf, book, bookOf, addFind, SCENES, botHide, smartHide, bots, hiddenScore, encode, decode, receive, seek, solo, next, menu, hunt, face, lesson, step, daily, send, startPaint, nerves, inTheDark, howTo, DARK, CALM, typeOf, skillOf, sizeOf, newHide, toWorld, toPage, upright, sample, drawCritter, drawSeeker, fill, W, H, HUNT };   // for tests
 }

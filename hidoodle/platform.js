@@ -33,7 +33,19 @@ window.Platform = (() => {
     const days = dayNo(b) - dayNo(a), n = num(b.streak), whole = a && len(a) > 2;      // an unfinished day counts only if the run of the other save covers that day too
     return (whole ? days <= n : days < n) ? { ...b, streak: num(a.streak) + days } : b;      // the run of days started before the visit without the SDK
   };
-  const MERGE = { level: more, stars: more, taught: either, hidden: either, hunt: bests, daily, kind: first, sound: first, music: first };
+  // the critter book: for each picture the longer list of finds wins; a find without its critter (from an old save) takes the critter from the other list
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const book = (a, b) => {
+    const o = isObj(a) ? { ...a } : {}; if (!isObj(b)) return o;
+    for (const k in b) {
+      const x = Array.isArray(o[k]) ? o[k] : [], y = Array.isArray(b[k]) ? b[k].slice(0, 3) : [], [long, other] = y.length > x.length ? [y, x] : [x, y];
+      const v = long.map((e, i) => isObj(e) && e.k != null ? e : isObj(other[i]) && other[i].k != null ? other[i] : isObj(e) ? e : {});
+      if (v.length) o[k] = v;
+    }
+    return a == null && !Object.keys(o).length ? null : o;      // an empty book from a visit without the SDK is not written over nothing
+  };
+  const MERGE = { level: more, stars: more, book, bookFrom: a => a,      // bookFrom: which store has built its book from the old progress; never taken from the local copy
+    gold: (a, b) => isObj(b) ? bests(isObj(a) ? a : {}, b) : a, taught: either, hidden: either, hunt: bests, daily, kind: first, sound: first, music: first };
   const bringBack = () => {
     for (const k in MERGE) quiet(() => {
       const raw = localStorage.getItem(KEY + k); if (raw == null) return;
@@ -48,11 +60,12 @@ window.Platform = (() => {
   const link = code => sdk ? quiet(() => sdk.game.inviteLink({ h: code })) : location.href.split('#')[0] + '#' + code;
   const canShare = () => !!navigator.share && !claudePage();
   const canLeave = () => !onCG;                                          // links to messengers: not on the portal
-  const invited = () => (sdk && quiet(() => sdk.game.getInviteParam('h'))) || (window.HideCode.find(location.hash) ? location.hash : null);
+  const hashCode = () => /^#(h$|hd)/i.test(location.hash) ? location.hash : null;      // also a code that was cut off: the game says so
+  const invited = () => (sdk && quiet(() => sdk.game.getInviteParam('h'))) || hashCode();
   let inRoom = false;                                                    // on CrazyGames friends from the site can join a hide straight from their friends list
   const room = code => { if (!sdk || (!code && !inRoom)) return; inRoom = !!code; quiet(() => Promise.resolve(code ? sdk.game.updateRoom({ roomId: code.slice(-24), isJoinable: true, inviteParams: { h: code } }) : sdk.game.leftRoom()).catch(() => { })); };
   const onInvite = fn => {
-    addEventListener('hashchange', () => { if (window.HideCode.find(location.hash)) fn(location.hash); });
+    addEventListener('hashchange', () => { if (hashCode()) fn(location.hash); });
     if (sdk) quiet(() => sdk.game.addJoinRoomListener(p => p?.h && fn(p.h)));
   };
 
@@ -62,20 +75,22 @@ window.Platform = (() => {
   const happy = () => { if (sdk) quiet(() => sdk.game.happytime()); };
 
   // ---------- sound ----------
-  let ctx = null, out = null, musicOut = null, mutedBySite = false, musicTimer = 0, tunes = [], loading = null, decoder = null, playingTune = false;
+  let ctx = null, out = null, musicOut = null, mutedBySite = false, musicTimer = 0, tunes = [], loading = null, playingTune = false;
   let touch; const touched = new Promise(r => { touch = r; });
-  const buf = {}, lastPick = {}, want = { sound: true, music: true };
-  // Sounds load as soon as the first picture is there, not at the first touch: the tune is 0.8 MB and came seconds late.
-  // Before a touch there is no AudioContext, but an offline one may decode.
-  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const buf = {}, lastPick = {}, want = { sound: true, music: true }, bytes = {};
+  let fetched = 0;
+  // The bytes of the sounds come as soon as the first picture is there, not at the first touch: the tune is 0.8 MB and came seconds late.
+  // They are decoded only after the touch, by the real AudioContext: decoded, the tune takes about 18 MB, too much to keep for a player who never touches.
+  const fetchBytes = name => bytes[name] ||= fetch(`sfx/${name}.mp3`).then(r => { if (!r.ok) throw new Error(name); return r.arrayBuffer(); }).then(d => { fetched++; return d; });
   const load = async name => {
-    const r = await fetch(`sfx/${name}.mp3`); if (!r.ok) throw new Error(name); const data = await r.arrayBuffer();
-    return new Promise((ok, no) => { decoder ||= new Offline(2, 1, 44100); decoder.decodeAudioData(data, ok, no)?.catch?.(no); });      // old Safari has only the callbacks
+    const data = await fetchBytes(name); await touched; delete bytes[name];
+    return new Promise((ok, no) => { ctx.decodeAudioData(data, ok, no)?.catch?.(no); });      // old Safari has only the callbacks
   };
   const preload = () => loading ||= (async () => {
-    const [first, ...others] = window.SOUNDS.music_hunt, tune = load(first).then(b => { tunes.push(b); startMusic(); }, () => { });
-    for (const names of Object.values(window.SOUNDS)) for (const n of names) if (!n.startsWith('music')) load(n).then(b => { buf[n] = b; }, () => { });
-    await tune; await touched; for (const n of others) await load(n).then(b => { tunes.push(b); startMusic(); }, () => { });      // the next tune waits: decoded it takes 20 MB
+    const [first, ...others] = window.SOUNDS.music_hunt, effects = Object.values(window.SOUNDS).flat().filter(n => !n.startsWith('music'));
+    const tune = load(first).then(b => { tunes.push(b); startMusic(); }, () => { });      // the tune is asked for first and decoded first
+    for (const n of effects) load(n).then(b => { buf[n] = b; }, () => { });
+    await tune; for (const n of others) await load(n).then(b => { tunes.push(b); startMusic(); }, () => { });      // the next tune only after the first: decoded it takes 20 MB
   })();
   const startMusic = () => { if (!ctx || playingTune || !tunes.length) return; playingTune = true; playTune(0, .4); };
   const applyVolume = () => {
@@ -110,5 +125,6 @@ window.Platform = (() => {
   const sound = (kind, on) => { want[kind] = on; set(kind, on); applyVolume(); };
   const loadSound = () => { want.sound = get('sound', true); want.music = get('music', true); applyVolume(); };      // a touch may have come before the saves
 
-  return { init, get, set, canLink, link, canShare, canLeave, room, invited, onInvite, play, happy, sfx, unlock, preload, musicLevel: () => musicOut ? musicOut.gain.value : 0, sound, loadSound, want, get state() { return { onCG, sdk: !!sdk, audio: ctx?.state, loaded: Object.keys(buf).length, music: tunes.length, playing: playingTune && ctx.state === 'running' && ctx.currentTime > .05 }; } };
+  const merge = (k, a, b) => MERGE[k](a, b);
+  return { init, get, set, merge, canLink, link, canShare, canLeave, room, invited, onInvite, play, happy, sfx, unlock, preload, musicLevel: () => musicOut ? musicOut.gain.value : 0, sound, loadSound, want, get state() { return { onCG, sdk: !!sdk, audio: ctx?.state, fetched, loaded: Object.keys(buf).length, music: tunes.length, playing: playingTune && ctx.state === 'running' && ctx.currentTime > .05 }; } };
 })();
