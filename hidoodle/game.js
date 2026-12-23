@@ -13,6 +13,10 @@ const HUNT = {
   peek: [3.2, 5.2], open: .7, squint: .45, rested: 1.3, freeze: 1.8,    // seconds between peeks, eyes open, warning before a peek, no peek right after holding or when a glass arrives
   feel: [2.4, 3.4], sight: 330, again: [6, 11],     // seconds of groping around, how far a peek is seen, when it comes back to check
 };
+// The dark picture turned round: in the light a critter holds its breath, eyes shut. Out of air it gasps and opens its eyes. Outside the torch only a faint glint, late.
+const DARK = { air: 2.5, tremble: 1, open: 1.4, refill: 4, near: 140, clear: 90, edge: 185, glint: 12, glow: .3,      // seconds of breath, how long before the end it trembles, eyes open, seconds to get the breath back; what counts as lit and the size of the light; from which second a peek in the dark glints, how bright
+  touch: 1.25, lift: 72 };                      // under a finger the light is larger and stands this many screen pixels above it
+const CALM = 4;                                 // no critter opens its eyes in the first seconds of a picture
 const skillOf = level => Math.min(.92, .02 + (level - 1) * .09);
 const sizeOf = level => level <= 14 ? 1 : Math.max(.72, 1 - (level - 14) * .02);
 const SMART = { from: 6, places: 6 };             // from this picture bots try several places and keep the best one
@@ -163,7 +167,7 @@ const drawCritter = (g, h, o = {}) => {
   drawEyes(g, h, o); g.restore();
 };
 const spotlight = (g, h, k) => { const r = 1400 * (1 - k) ** 2 + 122; g.fillStyle = `rgba(43,22,80,${.78 * Math.min(1, k * 2)})`; g.beginPath(); g.rect(-900, -900, W + 1800, H + 2400); g.moveTo(h.x + r, h.y); g.arc(h.x, h.y, r, 0, 2 * Math.PI); g.fill('evenodd'); };
-const darkness = (g, l) => { const d = g.createRadialGradient(l.x, l.y, 90, l.x, l.y, 185); d.addColorStop(0, 'rgba(20,8,44,0)'); d.addColorStop(1, 'rgba(20,8,44,.965)'); g.fillStyle = d; g.fillRect(-20, -20, W + 40, H + 40); };
+const darkness = (g, l) => { const d = g.createRadialGradient(l.x, l.y, DARK.clear * l.k, l.x, l.y, DARK.edge * l.k); d.addColorStop(0, 'rgba(20,8,44,0)'); d.addColorStop(1, 'rgba(20,8,44,.965)'); g.fillStyle = d; g.fillRect(-20, -20, W + 40, H + 40); };
 const ring = (g, h, t) => { g.strokeStyle = '#fff6e2'; g.lineWidth = 6; g.setLineDash([18, 14]); g.lineDashOffset = -t * 20; g.beginPath(); g.arc(h.x, h.y, 104, 0, 7); g.stroke(); g.setLineDash([]); };
 const ZOOM = 1.22;                               // how much a magnifying glass enlarges
 const drawSeeker = (g, s) => {
@@ -178,8 +182,9 @@ const drawSeeker = (g, s) => {
 };
 
 // every = 0: eyes open, it only blinks (first pictures). Otherwise the eyes are shut and it peeks every few seconds.
+// The first peek comes just after the calm seconds; with three critters the others follow later (shift).
 // After `from` seconds it gets nervous: peeks more and more often and fidgets, so that every round ends.
-const PEEK_TIME = .3, NERVE_TIME = 14, GLINT = [12, .3];     // seconds; in the dark picture: from which second a peek outside the torch glints, and how bright
+const PEEK_TIME = .3, NERVE_TIME = 14, FIRST_PEEK = .3;     // seconds; the last one counts from the end of the calm seconds
 // How many gaps have passed by second t, when the gap goes from a to b while it gets nervous. Never t % gap: with a changing gap that jumps and the eyes flicker.
 const beats = (t, from, a, b) => {
   const s = clamp(t - from, 0, NERVE_TIME), k = (b - a) / NERVE_TIME;
@@ -188,13 +193,16 @@ const beats = (t, from, a, b) => {
 const part = x => x - Math.floor(x);
 const nerves = (t, from, every, shift = 0) => {
   const n = clamp((t - from) / NERVE_TIME, 0, 1), o = { look: Math.sin((t + shift) * 1.7) > .3 ? 1 : -.4 };
-  if (every) { const gap = every + (1 - every) * n; o.blink = part(beats(t, from, every, 1) + shift / every + .35) * gap < gap - PEEK_TIME ? 1 : 0; } else o.blink = (t + shift) % 4 > 3.86 ? 1 : 0;
+  if (every) {
+    const gap = every + (1 - every) * n, begin = every - PEEK_TIME - FIRST_PEEK - shift % (every - PEEK_TIME - FIRST_PEEK);      // where in the gap it stands when the calm seconds end
+    o.blink = t < CALM || part(beats(t - CALM, from - CALM, every, 1) + begin / every) * gap < gap - PEEK_TIME ? 1 : 0;
+  } else o.blink = (t + shift) % 4 > 3.86 ? 1 : 0;
   if (n > 0 && !calm && part(beats(t, from, 4, 1.4) + shift / 4) * (4 - 2.6 * n) < .6) o.wig = Math.sin(t * 26) * (.03 + .12 * n);
   return o;
 };
 
 // ---------- state and camera ----------
-const G = { mode: 'load', hides: [], h: null, t: 0, limit: 0, running: false, view: { x: W / 2, y: H / 2, z: 1 }, aim: null, duel: null, level: 1, light: { x: W / 2, y: H / 2 }, token: 0 };
+const G = { mode: 'load', hides: [], h: null, t: 0, limit: 0, running: false, view: { x: W / 2, y: H / 2, z: 1 }, aim: null, duel: null, level: 1, light: { x: W / 2, y: H / 2, k: 1 }, lost: 0, token: 0 };
 let cw = 300, ch = 400, dpr = 1;
 const wide = () => innerWidth >= innerHeight;
 // On a wide screen the picture is shown lying on its side, a quarter turn clockwise (the clay stays lit from above). Only the view turns:
@@ -235,21 +243,36 @@ const frame = now => {
     for (const h of G.hides) if (h !== G.h) drawCritter(cx, h, { blink: h.found ? 0 : 1 });
     spotlight(cx, G.h, G.rev); drawCritter(cx, G.h, calm ? { smile: 1, grow: 1.1 } : { smile: G.rev, hop: Math.abs(Math.sin(t * 6)) * 16, wig: Math.sin(t * 6) * .12, grow: 1 + .15 * G.rev });
   } else if (G.mode === 'seek') {
-    for (const h of G.hides) { const o = h.face = h.found ? { smile: 1, wig: calm ? 0 : Math.sin(t * 6) * .1 } : h.run ? { wig: Math.sin(t * 30) * .2, hop: Math.abs(Math.sin(t * 16)) * 24, wide: true } : nerves(G.t, G.nervous, G.every, h.shift || 0); drawCritter(cx, h, o); }
-    if (G.type === 'dark') { darkness(cx, G.light); if (G.t >= GLINT[0]) for (const h of G.hides) if (!h.face.blink) { cx.save(); cx.globalAlpha = GLINT[1]; place(cx, h, h.face); drawEyes(cx, h, h.face); cx.restore(); } }
+    for (const h of G.hides) { const o = h.face = h.found ? { smile: 1, wig: calm ? 0 : Math.sin(t * 6) * .1 } : h.run ? { wig: Math.sin(t * 30) * .2, hop: Math.abs(Math.sin(t * 16)) * 24, wide: true } : G.type === 'dark' ? inTheDark(h) : calmNow() ? { ...nerves(G.t, G.nervous, G.every, h.shift || 0), blink: 1 } : nerves(G.t, G.nervous, G.every, h.shift || 0); drawCritter(cx, h, o); }
+    if (G.type === 'dark') { darkness(cx, G.light); if (G.t >= DARK.glint) for (const h of G.hides) if (!h.face.blink) { cx.save(); cx.globalAlpha = DARK.glow; place(cx, h, h.face); drawEyes(cx, h, h.face); cx.restore(); } }
   } else if (G.mode === 'hunt') { drawCritter(cx, G.h, G.face || {}); for (const s of G.seekers) drawSeeker(cx, s); }
   else {
     if (G.mode === 'place') ring(cx, G.h, t);
     drawCritter(cx, G.h, { peek: G.peek, blink: t % 4 < .12 ? 1 : 0 });
   }
 };
+// A wrong tap moves the clock, but it does not shorten the calm seconds. Pictures 1 and 2 have open eyes on purpose.
+const calmNow = () => G.every > 0 && G.t - G.lost < CALM;
+const lit = h => Math.hypot(h.x - G.light.x, h.y - G.light.y) < DARK.near * G.light.k;
+const breathe = (h, dt) => {
+  if (h.gasp > 0) { h.gasp -= dt; if (h.gasp <= 0) h.air = 1; return; }
+  if (!lit(h)) { h.air = Math.min(1, h.air + dt / DARK.refill); return; }
+  h.air = Math.max(0, h.air - dt / DARK.air); if (!h.air && !calmNow()) { h.gasp = DARK.open; P.sfx('gasp'); }
+};
+const inTheDark = h => {
+  if (h.gasp > 0) return { wide: true, look: Math.sin(G.t * 9) };
+  if (lit(h)) return { blink: 1, wig: h.air * DARK.air < DARK.tremble && !calm ? Math.sin(G.t * 40) * .035 : 0 };
+  return G.t < DARK.glint || calmNow() ? { blink: 1 } : nerves(G.t, G.nervous, G.every, h.shift || 0);
+};
 let peeking = false;
 const step = dt => {
   G.t += dt;
   if (G.mode === 'hunt') return G.lesson ? lessonStep(dt) : huntStep(dt);
   const left = G.limit - G.t; $('clock').textContent = Math.max(0, Math.ceil(left)); $('clock').classList.toggle('low', left < 8);
-  const some = G.hides.some(h => !h.found && h.face && !h.face.blink && G.every); if (some && !peeking) P.sfx('peek', .8); peeking = some;
+  const some = G.hides.some(h => !h.found && h.face && !h.face.blink && !(h.gasp > 0) && G.every); if (some && !peeking) P.sfx('peek', .8); peeking = some;
+  if (drag?.kind === 'light' && performance.now() - drag.t > 160) light(drag.at);      // a finger that rests lights the place up; a quick tap leaves the light where it is
   for (const h of G.hides) {
+    if (G.type === 'dark' && !h.found) breathe(h, dt);
     if (G.type === 'runner' && !h.ran && G.t > 12) bolt(h);
     if (h.run) { const r = h.run; r.k = Math.min(1, r.k + dt / .9); const e = r.k * r.k * (3 - 2 * r.k); h.x = r.x0 + (r.x1 - r.x0) * e; h.y = r.y0 + (r.y1 - r.y0) * e; if (r.k === 1) h.run = null; }
   }
@@ -286,11 +309,11 @@ const known = () => ZOO.filter(z => z.level <= G.level).length;
 
 // ---------- seek ----------
 const LINES = { 1: 'Someone is hiding in here. Tap them.', 2: 'This one uses paint. Look for the eyes.', 3: 'Eyes shut now. Wait for a peek.', 4: 'Wrong taps cost 2 seconds.' };
-const HOW = { dark: 'Lights out. Drag the torch. Watch for a glint.', trio: 'Three of them this time.', runner: 'This one runs when it panics.' };
+const HOW = { dark: 'Drag the torch. In its light they hold their breath, then gasp!', trio: 'Three of them this time.', runner: 'This one runs when it panics.' };
 const seek = (hides, kind, type = 'normal', limit = LIMIT[type], every = 5) => {
   closeCard(); G.token++;
-  Object.assign(G, { mode: 'seek', hides, h: hides[0], kind, type, t: 0, limit, nervous: limit * .5, every, running: true, rev: 0, peek: false, light: { x: W / 2, y: H / 2 } });
-  hides.forEach((h, i) => { h.found = h.ran = false; h.run = null; h.shift = i * 1.9; });
+  Object.assign(G, { mode: 'seek', hides, h: hides[0], kind, type, t: 0, limit, nervous: limit * .5, every, running: true, rev: 0, peek: false, lost: 0, light: { x: W / 2, y: H / 2, k: matchMedia('(pointer:coarse)').matches ? DARK.touch : 1 } });
+  hides.forEach((h, i) => { h.found = h.ran = false; h.run = null; h.air = 1; h.gasp = 0; h.shift = i * 1.9; });
   setAim(true); P.play(true);
   say(kind === 'solo' ? LINES[G.level] || HOW[type] || `Picture ${G.level}` : kind === 'daily' ? `Daily hunt, ${G.daily.times.length + 1} of 3. ${HOW[type] || ''}` : 'A critter is hiding in here. Tap it.');
   if (kind !== 'solo') return tools(row());
@@ -319,7 +342,7 @@ const guess = e => {
       P.sfx('found'); bubble(e, 'Got one!'); say(left === 1 ? 'One more.' : `${left} more.`); return;
     }
   }
-  G.t += WRONG_TAP_COST; P.sfx('wrong_tap'); bubble(e, `${far < 190 ? 'Hot!' : far < 360 ? 'Warm' : 'Cold'} -${WRONG_TAP_COST} s`);
+  G.t += WRONG_TAP_COST; G.lost += WRONG_TAP_COST; P.sfx('wrong_tap'); bubble(e, `${far < 190 ? 'Hot!' : far < 360 ? 'Warm' : 'Cold'} -${WRONG_TAP_COST} s`);
   if (G.type === 'runner' && far < 360) bolt(G.hides[0]);
 };
 const starsFor = (type, t) => t <= STARS[type][0] ? 3 : t <= STARS[type][1] ? 2 : 1;
@@ -329,7 +352,7 @@ const finishSeek = found => {
   const t = Math.min(G.t, G.limit); ({ solo: endSolo, daily: endDaily, duel: endDuel, pass: endPass })[G.kind](found, t);
 };
 const endSolo = (found, t) => {
-  if (!found) { G.attempt = (G.attempt || 0) + 1; return later(() => card('You looked right past me', 'Watch for a peek. They cannot keep their eyes shut for long.', false, btn('Try again', solo, 'go'), btn('Skip this one', next))); }
+  if (!found) { G.attempt = (G.attempt || 0) + 1; return later(() => card('You looked right past me', G.type === 'dark' ? 'Keep the torch on one place for a moment. Out of breath, they open their eyes.' : 'Watch for a peek. They cannot keep their eyes shut for long.', false, btn('Try again', solo, 'go'), btn('Skip this one', next))); }
   const n = starsFor(G.type, t); P.set('stars', P.get('stars', 0) + n);
   const L = G.level, z = ZOO.find(z => z.level > L), from = [...ZOO].reverse().find(z => z.level <= L).level, turn = L >= 3 && !P.get('hidden', false);
   const offer = L >= 6 && !turn && z?.level !== L + 1 && !dailyNow() && P.get('offered', '') !== today();      // the daily hunt is offered once a day, and never in the way of a new critter
@@ -355,23 +378,32 @@ const dailyNow = () => { const d = P.get('daily', null); return d && d.day === t
 const daily = () => {
   const d = dailyNow(); if (d && d.times.length > 2) { G.running = false; G.token++; return dailyCard(d, true); }      // the round behind the card stops
   const old = P.get('daily', null), run = old && old.times?.length > 2 && dayNumber(today()) - dayNumber(old.day) === 1 ? (old.streak || 1) + 1 : 1;
-  G.duel = null; G.daily = d || { day: today(), times: [], found: [], streak: run }; dailyRound();      // left in the middle: goes on with the next picture
+  G.duel = null; G.daily = d || { day: today(), times: [], found: [], streak: run };      // left in the middle: goes on with the next picture
+  if (G.daily.times.length) dailyRound(); else dailyStart();
+};
+const dots = found => { const e = el('div', 'dots', DAILY.map((_, i) => i >= found.length ? '\u{26AA}' : found[i] ? '\u{1F7E2}' : '\u{1F534}').join('')); e.setAttribute('aria-hidden', 'true'); return e; };      // one circle a picture
+const dailyScene = () => need((dayNumber(G.daily.day) * 5 + G.daily.times.length * 4 + 1) % SCENES.length);
+const dailyStart = async () => {
+  closeCard(); const sc = await wait(dailyScene()); if (!sc) return;
+  Object.assign(G, { mode: 'cover', h: newHide(sc), hides: [] }); setAim(true); $('clock').textContent = ''; say(''); tools(row()); const run = G.daily.streak;
+  card('Daily hunt', 'Three pictures, the same for everyone today. New ones come tomorrow.', false, dots([]), el('p', '', run > 1 ? `Finish all three: that makes ${run} days in a row.` : 'Come back every day and your row of days grows.'), btn('Start', dailyRound, 'go'));
 };
 const dailyRound = async () => {
-  closeCard(); const i = G.daily.times.length, n = dayNumber(G.daily.day), sc = await wait(need((n * 5 + i * 4 + 1) % SCENES.length)); if (!sc) return;
+  closeCard(); const i = G.daily.times.length, n = dayNumber(G.daily.day), sc = await wait(dailyScene()); if (!sc) return;
   seek(bots(sc, DAILY[i][0], DAILY[i][1], n * 31 + i * 7 + 5, 1, ZOO.length), 'daily', DAILY[i][0]);
 };
 const endDaily = (found, t) => {
   const d = G.daily = { ...G.daily, times: [...G.daily.times, Math.round((found ? t : G.limit) * 10) / 10], found: [...foundIn(G.daily), found] }, n = d.times.length; P.set('daily', d);
-  later(() => { if (n > 2) { P.sfx('win'); dailyCard(d); } else card(found ? `Found in ${sec(t)}` : 'That one got away', `${3 - n} more to go.`, false, btn('Next picture', dailyRound, 'go')); }, found ? 1050 : 2000);   // a missed critter stays in sight for a moment
+  later(() => { if (n > 2) { P.sfx('win'); dailyCard(d); } else card(found ? `Found in ${sec(t)}` : 'That one got away', `${3 - n} more to go.`, false, dots(foundIn(d)), btn('Next picture', dailyRound, 'go')); }, found ? 1050 : 2000);   // a missed critter stays in sight for a moment
 };
 const foundIn = d => d.found || d.times.map((t, i) => t < LIMIT[DAILY[i][0]]);      // saves before 2026-12-22 have only the times
 const dailyCard = (d, full) => {
-  const total = sec(d.times.reduce((a, b) => a + b, 0)), hits = foundIn(d), dots = hits.map(v => v ? '\u{1F7E2}' : '\u{1F534}').join(''), run = d.streak || 1;
-  const text = `Hidoodle daily hunt, ${d.day}\n${dots} ${total}${P.canLink() && P.canLeave() ? '\n' + location.href.split('#')[0] : ''}`;
-  const b = btn('Copy my result', async () => { try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = text; } }), line = el('div', 'dots', dots); line.setAttribute('aria-hidden', 'true');
+  const total = sec(d.times.reduce((a, b) => a + b, 0)), hits = foundIn(d), line = dots(hits), run = d.streak || 1;
+  const text = `Hidoodle daily hunt, ${d.day}\n${line.textContent} ${total}${P.canLink() && P.canLeave() ? '\n' + location.href.split('#')[0] : ''}`;
+  const b = btn('Copy my result', async () => { try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = text; } }), legend = el('div', 'legend');
+  legend.append(line, el('span', '', 'Green: found. Red: missed.'));
   const pair = el('div', 'pair'); pair.append(btn('Keep playing', solo, 'go'), b);
-  card('Daily hunt done', `${hits.filter(Boolean).length} of 3 found, ${total}.`, full, line, el('p', '', `Day ${run}. Come back tomorrow for day ${run + 1}.`), pair);
+  card('Daily hunt done', `${hits.filter(Boolean).length} of 3 found, ${total}.`, full, legend, el('p', '', `Days in a row: ${run}. Come back tomorrow!`), pair);
 };
 
 // ---------- hide ----------
@@ -519,9 +551,11 @@ const endPass = (found, t) => { const was = G.last; G.last = t; later(() => card
 const tenths = t => Math.round(t * 10);
 const verdict = (mine, theirs) => mine > theirs ? 'You win this one!' : mine < theirs ? 'They win this one' : 'A draw';
 const lasted = (mine, theirs, d) => `Yours lasted ${sec(mine)}, theirs ${sec(theirs)}. Score ${d.me}:${d.them}.`;
+const DUEL = ['You hide a critter and send the link.', 'Your friend looks for it, then hides one for you.', 'The critter that stays hidden longer wins.'];
+const steps = lines => { const list = el('ol'); for (const s of lines) list.append(el('li', '', s)); return list; };
+const startDuel = () => { G.duel = null; G.friendly = true; startHide(); };
 const duelRules = () => {
-  const list = el('ol'); for (const s of ['You hide a critter and send the link.', 'Your friend looks for it, then hides one for you.', 'The critter that stays hidden longer wins.']) list.append(el('li', '', s));
-  card('How a duel works', '', true, list, el('p', '', 'Same time, or nobody found: a draw.'), btn('Hide my critter', () => { G.duel = null; G.friendly = true; startHide(); }, 'go'), btn('Back', menu));
+  card('How a duel works', '', true, steps(DUEL), el('p', '', 'Same time, or nobody found: a draw.'), btn('Hide my critter', startDuel, 'go'), btn('Back', menu));
 };
 const receive = h => {
   G.token++; const d = G.duel = h.duel;
@@ -573,10 +607,22 @@ const menu = () => {
   const d = dailyNow(), n = d ? d.times.length : 0, item = (label, small, fn, cls) => { const b = btn(label, fn, cls); b.append(el('small', '', small)); return b; }, m = el('div', 'menu');
   m.append(item('Play', `Picture ${G.level}`, () => { G.attempt = 0; solo(); }, 'go'), item('Daily hunt', n > 2 ? `${foundIn(d).filter(Boolean).length} of 3 found` : n ? `Go on: ${n} of 3 done` : 'New today', daily), item('Hide', 'Fool the seekers', () => { G.duel = null; startHide(); }),
     item('Duel', 'Send a hide to a friend', duelRules), item('Critters', `${known()} of ${ZOO.length}`, zoo));
-  const help = btn('How to hide', teach);
+  const help = btn('How to play', () => howTo());
   const t = (kind, name) => btn(`${name} ${P.want[kind] ? 'on' : 'off'}`, () => { P.sound(kind, !P.want[kind]); muteIcon(); menu(); });
-  card('Hidoodle', `${P.get('stars', 0)} stars`, true, m, row(t('sound', 'Sound'), t('music', 'Music'), help), !P.canLink() && btn('I have a code', askCode));
+  const extra = el('div', 'extra'); extra.append(row(t('sound', 'Sound'), t('music', 'Music')), help);
+  card('Hidoodle', `${P.get('stars', 0)} stars`, true, m, extra, !P.canLink() && btn('I have a code', askCode));
   const gang = el('figure'); for (let i = 0; i < known(); i++) gang.append(portrait(i)); $('card').prepend(gang);
+};
+// how to play: a tab for each part of the game, so that all of them are seen at once
+const HELP = [
+  ['Search', 'Find the critter', ['Someone is painted into the picture. Tap them before the time is up.', 'Eyes shut? Wait for a peek.', 'A wrong tap costs 2 seconds and says cold, warm or hot.', 'In the dark, keep the torch on them until they gasp.'], 'Play', () => solo()],
+  ['Hide', 'Hide your own', ['Pick a spot and paint your critter like the picture behind it.', 'Seekers come with magnifying glasses. Open eyes in a glass: caught.', 'Hold anywhere to keep the eyes shut, let go to breathe.'], 'Try it with a seeker', () => teach()],
+  ['Duel', 'Duel with a friend', DUEL, 'Hide my critter', startDuel],
+  ['Daily', 'Daily hunt', ['Three pictures a day, the same for everyone.', 'A circle for each picture: green found, red missed.', 'Finish all three every day and your row of days grows.'], 'Daily hunt', () => daily()],
+];
+const howTo = (n = 0) => {
+  const [, title, lines, label, go] = HELP[n], tabs = el('div', 'row tabs'); HELP.forEach(([name], i) => tabs.append(btn(name, () => howTo(i), '', { 'aria-pressed': i === n })));
+  const pair = el('div', 'pair'); pair.append(btn(label, go, 'go'), btn('Back', menu)); card(title, '', true, steps(lines), pair); $('card').querySelector('h2').before(tabs);
 };
 const zoo = () => {
   const z = el('div', 'zoo'); ZOO.forEach((c, i) => { const d = el('div'), lock = c.level > G.level; d.append(portrait(i, lock), el('span', '', lock ? `Picture ${c.level}` : c.name)); z.append(d); });
@@ -586,7 +632,7 @@ const muteIcon = () => $('mute').classList.toggle('muted', !P.want.sound && !P.w
 $('home').onclick = menu;
 $('mute').onclick = () => { const on = !P.want.sound && !P.want.music; P.sound('sound', on); P.sound('music', on); muteIcon(); };
 document.addEventListener('click', e => { if (e.target.closest('button')) P.sfx('ui_tap'); });
-for (const n of ['pointerdown', 'pointerup', 'keydown']) addEventListener(n, P.unlock, { capture: true });   // a finger counts as a user action only when it lifts
+for (const n of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(n, P.unlock, { capture: true });   // a finger counts as a user action only when it lifts
 
 // ---------- pointer ----------
 let drag = null, loupe = null;
@@ -596,11 +642,14 @@ const pick = e => {
   if (!loupe) { loupe = el('div'); loupe.id = 'loupe'; $('stage').append(loupe); P.sfx('pick_colour'); }
   const s = $('stage').getBoundingClientRect(); loupe.style.left = e.clientX - s.left + 'px'; loupe.style.top = e.clientY - s.top + 'px'; loupe.style.background = css(G.color);
 };
-const light = e => { const p = toScene(e); G.light = { x: p[0], y: p[1] }; };
+const light = e => {                             // a finger hides what is under it, so there the light stands above it
+  const touch = e.pointerType !== 'mouse', p = toScene({ clientX: e.clientX, clientY: e.clientY - (touch ? DARK.lift : 0) });
+  G.light = { x: clamp(p[0], 0, W), y: clamp(p[1], 0, H), k: touch ? DARK.touch : 1 };
+};
 const moveTo = p => { G.h.x = clamp(p[0] + drag.dx, 50, W - 50); G.h.y = clamp(p[1] + drag.dy, 50, H - 50); };
 cv.addEventListener('pointerdown', e => {
   if (drag || !$('card').hidden || !G.h) return;
-  if (G.mode === 'seek' && G.running) { if (G.type !== 'dark') return guess(e); drag = { id: e.pointerId, kind: 'light', x: e.clientX, y: e.clientY, t: performance.now() }; if (e.pointerType !== 'mouse') light(e); }
+  if (G.mode === 'seek' && G.running) { if (G.type !== 'dark') return guess(e); drag = { id: e.pointerId, kind: 'light', x: e.clientX, y: e.clientY, t: performance.now(), at: e }; }
   else if (G.mode === 'place') { const p = toScene(e), on = Math.hypot(p[0] - G.h.x, p[1] - G.h.y) < 130; drag = { id: e.pointerId, kind: 'move', dx: on ? G.h.x - p[0] : 0, dy: on ? G.h.y - p[1] : 0 }; moveTo(p); }
   else if (G.mode === 'paint') {
     const l = toLocal(G.h, ...toScene(e));
@@ -615,7 +664,7 @@ cv.addEventListener('pointerdown', e => {
 cv.addEventListener('pointermove', e => {
   if (!drag && G.mode === 'seek' && G.type === 'dark' && e.pointerType === 'mouse') return light(e);
   if (!drag || e.pointerId !== drag.id) return;
-  if (drag.kind === 'move') moveTo(toScene(e)); else if (drag.kind === 'pick') pick(e); else if (drag.kind === 'light') light(e);
+  if (drag.kind === 'move') moveTo(toScene(e)); else if (drag.kind === 'pick') pick(e); else if (drag.kind === 'light') { drag.at = e; if (e.pointerType === 'mouse' || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8) light(e); }
   else if (drag.kind === 'paint') { const l = toLocal(G.h, ...toScene(e)); dab(G.h, drag.l, l, BRUSH[G.size], G.color); drag.l = l; }
 });
 const up = e => {
@@ -636,12 +685,12 @@ document.addEventListener('visibilitychange', () => { before = performance.now()
 new ResizeObserver(fit).observe($('stage'));
 (async () => {
   try { await Promise.all([P.init(), loadArt(), need(0), document.fonts?.load('20px "Titan One"').catch(() => { })]); } catch (e) { console.error(e); return say('The game did not load. Reload the page.'); }
-  P.loadSound(); muteIcon(); G.level = Math.max(1, P.get('level', 1) | 0); fit(); requestAnimationFrame(frame);
+  P.loadSound(); P.preload(); muteIcon(); G.level = Math.max(1, P.get('level', 1) | 0); fit(); requestAnimationFrame(frame);
   const arrive = async text => { try { receive(await decode(text)); return true; } catch { return false; } };
   P.onInvite(arrive); const code = P.invited(); if (code && await arrive(code)) return;
   if (G.level === 1) return solo();
   const sc = await wait(need((G.level - 1) % SCENES.length)); if (sc) { G.h = newHide(sc); G.hides = []; G.mode = 'cover'; setAim(true); } menu();
 })();
 
-window.hidoodle = { G, P, need, botHide, smartHide, bots, hiddenScore, encode, decode, receive, seek, solo, next, menu, hunt, face, lesson, step, daily, send, startPaint, nerves, typeOf, skillOf, sizeOf, newHide, toWorld, toPage, upright, sample, drawCritter, drawSeeker, fill, W, H, HUNT };   // for tests
+window.hidoodle = { G, P, need, botHide, smartHide, bots, hiddenScore, encode, decode, receive, seek, solo, next, menu, hunt, face, lesson, step, daily, send, startPaint, nerves, inTheDark, howTo, DARK, CALM, typeOf, skillOf, sizeOf, newHide, toWorld, toPage, upright, sample, drawCritter, drawSeeker, fill, W, H, HUNT };   // for tests
 }

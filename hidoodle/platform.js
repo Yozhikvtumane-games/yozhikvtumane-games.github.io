@@ -62,29 +62,39 @@ window.Platform = (() => {
   const happy = () => { if (sdk) quiet(() => sdk.game.happytime()); };
 
   // ---------- sound ----------
-  let ctx = null, out = null, musicOut = null, mutedBySite = false, musicTimer = 0, tunes = [];
+  let ctx = null, out = null, musicOut = null, mutedBySite = false, musicTimer = 0, tunes = [], loading = null, decoder = null, playingTune = false;
+  let touch; const touched = new Promise(r => { touch = r; });
   const buf = {}, lastPick = {}, want = { sound: true, music: true };
-  const load = async name => { const r = await fetch(`sfx/${name}.mp3`); return ctx.decodeAudioData(await r.arrayBuffer()); };
+  // Sounds load as soon as the first picture is there, not at the first touch: the tune is 0.8 MB and came seconds late.
+  // Before a touch there is no AudioContext, but an offline one may decode.
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const load = async name => {
+    const r = await fetch(`sfx/${name}.mp3`); if (!r.ok) throw new Error(name); const data = await r.arrayBuffer();
+    return new Promise((ok, no) => { decoder ||= new Offline(2, 1, 44100); decoder.decodeAudioData(data, ok, no)?.catch?.(no); });      // old Safari has only the callbacks
+  };
+  const preload = () => loading ||= (async () => {
+    const [first, ...others] = window.SOUNDS.music_hunt, tune = load(first).then(b => { tunes.push(b); startMusic(); }, () => { });
+    for (const names of Object.values(window.SOUNDS)) for (const n of names) if (!n.startsWith('music')) load(n).then(b => { buf[n] = b; }, () => { });
+    await tune; await touched; for (const n of others) await load(n).then(b => { tunes.push(b); startMusic(); }, () => { });      // the next tune waits: decoded it takes 20 MB
+  })();
+  const startMusic = () => { if (!ctx || playingTune || !tunes.length) return; playingTune = true; playTune(0, .4); };
   const applyVolume = () => {
     if (!ctx) return;
     out.gain.setTargetAtTime(want.sound && !mutedBySite ? 1 : 0, ctx.currentTime, .02);
     musicOut.gain.setTargetAtTime(want.music && !mutedBySite ? .8 : 0, ctx.currentTime, .2);
   };
   const unlock = () => {                       // browsers allow sound only after the first touch
-    if (ctx) { if (ctx.state === 'suspended' && !document.hidden) ctx.resume(); return; }
+    if (ctx) { if (ctx.state !== 'running' && !document.hidden) ctx.resume(); return; }
     const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
     ctx = new A(); out = ctx.createGain(); musicOut = ctx.createGain(); musicOut.gain.value = 0;
     out.connect(ctx.destination); musicOut.connect(ctx.destination); applyVolume();
-    (async () => {
-      for (const names of Object.values(window.SOUNDS)) for (const n of names) if (!n.startsWith('music')) quiet(() => load(n).then(b => { buf[n] = b; }, () => { }));
-      for (const n of window.SOUNDS.music_hunt) try { tunes.push(await load(n)); if (tunes.length === 1) playTune(0); } catch { }
-    })();
+    touch(); startMusic();
   };
-  const playTune = i => {                      // tunes take turns; the end of one fades into the start of the next
+  const playTune = (i, rise = 1.6) => {                      // tunes take turns; the end of one fades into the start of the next
     const musicBuf = tunes[i % tunes.length];
     const FADE = 1.6, s = ctx.createBufferSource(), g = ctx.createGain(), t = ctx.currentTime + .05, len = musicBuf.duration;
     s.buffer = musicBuf; s.connect(g); g.connect(musicOut);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + FADE); g.gain.setValueAtTime(1, t + len - FADE); g.gain.linearRampToValueAtTime(0, t + len);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + rise); g.gain.setValueAtTime(1, t + len - FADE); g.gain.linearRampToValueAtTime(0, t + len);
     s.start(t); s.stop(t + len); s.onended = () => { s.disconnect(); g.disconnect(); };
     const wait = () => { if (ctx.currentTime >= t + len - FADE - .1) playTune(i + 1); else musicTimer = setTimeout(wait, 250); };
     clearTimeout(musicTimer); wait();
@@ -98,7 +108,7 @@ window.Platform = (() => {
   };
   document.addEventListener('visibilitychange', () => { if (ctx) document.hidden ? ctx.suspend() : ctx.resume(); });
   const sound = (kind, on) => { want[kind] = on; set(kind, on); applyVolume(); };
-  const loadSound = () => { want.sound = get('sound', true); want.music = get('music', true); };
+  const loadSound = () => { want.sound = get('sound', true); want.music = get('music', true); applyVolume(); };      // a touch may have come before the saves
 
-  return { init, get, set, canLink, link, canShare, canLeave, room, invited, onInvite, play, happy, sfx, unlock, sound, loadSound, want, get state() { return { onCG, sdk: !!sdk, audio: ctx?.state, loaded: Object.keys(buf).length, music: tunes.length }; } };
+  return { init, get, set, canLink, link, canShare, canLeave, room, invited, onInvite, play, happy, sfx, unlock, preload, musicLevel: () => musicOut ? musicOut.gain.value : 0, sound, loadSound, want, get state() { return { onCG, sdk: !!sdk, audio: ctx?.state, loaded: Object.keys(buf).length, music: tunes.length, playing: playingTune && ctx.state === 'running' && ctx.currentTime > .05 }; } };
 })();

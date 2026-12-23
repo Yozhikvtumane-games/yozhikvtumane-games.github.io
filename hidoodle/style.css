@@ -64,8 +64,11 @@ button:disabled{opacity:.45;cursor:default}
 #card textarea{font:700 16px/1.3 Nunito,sans-serif;width:100%;height:92px;border:0;border-radius:14px;padding:10px;background:var(--cream);color:var(--ink);-webkit-user-select:text;user-select:text;resize:none}
 #err{color:#ffb3a3}#err:empty{display:none}
 #card ol{margin:0;padding-left:26px;text-align:left;display:flex;flex-direction:column;gap:8px}
+.extra{display:flex;flex-direction:column;gap:inherit}
 .pair{display:flex;flex-direction:column;gap:inherit}
 .dots{font-size:26px;line-height:1;letter-spacing:4px}
+.legend{display:flex;flex-direction:column;gap:6px;align-items:center;font-size:15px;line-height:1.25}
+.tabs{gap:6px}#card .tabs button{flex:1 1 0;padding-inline:4px;font-size:15px}#card .tabs button[aria-pressed=true]{background:var(--sun);color:var(--ink)}
 .stars{display:flex;gap:6px;justify-content:center}
 .stars svg{width:38px;fill:#54407c}.stars svg.on{fill:var(--sun)}
 .bar{height:26px;border-radius:13px;background:#54407c;position:relative;overflow:hidden;font-size:14px;display:grid;place-items:center}
@@ -93,17 +96,17 @@ a.button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
   #tools .row{flex-wrap:wrap}
   .side{display:flex;flex-direction:column;gap:8px;text-align:center}.side p{margin:0}.side .bar{background:var(--deep)}.side .bar b{background:var(--mint)}
 }
-@media(min-aspect-ratio:1/1) and (max-height:560px){#card h2{font-size:26px}#card>div{gap:9px}button{min-height:42px;font-size:16px}.thumb{flex-basis:44px;height:40px}.strip{gap:5px}footer{gap:9px}#say{font-size:17px}}
+@media(min-aspect-ratio:1/1) and (max-height:560px){.extra{flex-direction:row;gap:8px}.extra>*{flex:1 1 auto}#card h2{font-size:26px}#card>div{gap:9px}button{min-height:42px;font-size:16px}.thumb{flex-basis:44px;height:40px}.strip{gap:5px}footer{gap:9px}#say{font-size:17px}}
 @media(min-aspect-ratio:1/1) and (max-height:500px){.zoo{grid-template-columns:repeat(6,minmax(0,1fr))}.zoo div{font-size:12px}#card figure canvas{flex-basis:84px}.menu{gap:6px}.menu>:first-child{min-height:52px}#card>div{padding-block:12px}}
 /* a phone on its side: the whole menu and send card without scrolling */
 @media(min-aspect-ratio:1/1) and (max-height:430px){
-  .pair{flex-direction:row}.pair button{flex:1 1 0;padding-inline:8px}
+  .pair{flex-direction:row}.pair button{flex:1 1 0;padding-inline:8px}.full .legend{flex-direction:row;justify-content:center}:not(.full)>div>.legend{gap:2px;font-size:13px}:not(.full)>div>.legend .dots{font-size:20px}#card:not(.full) p{line-height:1.2}#card ol{gap:3px;font-size:15px;line-height:1.25}
   #card{padding:8px}#card.full>div{max-width:720px;padding:10px 14px;gap:7px}#card:not(.full)>div{padding:10px 14px;gap:7px}#card figure{display:none}#card.full p{font-size:15px;line-height:1.25}
   .menu{grid-template-columns:repeat(4,minmax(0,1fr))}.menu small{font-size:13px}.menu button{padding-inline:6px}.qr{flex-basis:140px;font-size:13px}.ways{gap:7px}
 }
 @media(min-aspect-ratio:1/1) and (min-height:850px){
   button{font-size:23px;min-height:64px;border-radius:20px}h1{font-size:36px}#clock{font-size:40px;min-width:64px}#say{font-size:26px;min-height:72px}.icon{width:58px;min-height:58px;padding:11px}
   .dot{flex-basis:64px!important}#swatch{flex-basis:64px;height:64px}.meter{height:64px}.meter span{font-size:21px}.thumb{flex-basis:70px;height:65px}
-  #card:not(.full){top:80px}#card:not(.full)>div{padding:28px 26px;gap:16px}#card.full>div,#card figure{max-width:660px}#card h2{font-size:44px}#card p,#card ol,.zoo div{font-size:21px}.dots{font-size:36px}.menu small{font-size:17px}.menu>:first-child{font-size:30px;min-height:88px}#card figure canvas{flex-basis:140px}.stars svg{width:54px}.bar{height:36px;font-size:18px}.zoo canvas{max-width:150px}
+  #card:not(.full){top:80px}#card:not(.full)>div{padding:28px 26px;gap:16px}#card.full>div,#card figure{max-width:660px}.legend{font-size:18px}#card .tabs button{font-size:20px}#card h2{font-size:44px}#card p,#card ol,.zoo div{font-size:21px}.dots{font-size:36px}.menu small{font-size:17px}.menu>:first-child{font-size:30px;min-height:88px}#card figure canvas{flex-basis:140px}.stars svg{width:54px}.bar{height:36px;font-size:18px}.zoo canvas{max-width:150px}
 }
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition:none!important}.bub{animation:bub 1s steps(1) forwards!important}}
